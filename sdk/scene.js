@@ -3,6 +3,7 @@
 // Shows other travellers, what they drive in other versions of this place, and the portal in a Three.js scene.
 // The world passes in its own Three.js instance; the SDK does not bring a second one. Everything lives in one group, dispose() takes it all away again.
 import { Cast } from './cast.js';
+import { createPassages } from './passage.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 /**
@@ -124,7 +125,8 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
     return { g, m: [body, edge] };
   }
   const people = new Map(),
-    rides = new Map();
+    rides = new Map(),
+    between = createPassages({ THREE, root, basic, cast });
   let door = null,
     gate = null;
 
@@ -249,6 +251,14 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
         door.inner.rotation.z = pt / 0.9; // shared clock: the ring looks the same to everyone
         cast.put(p.tag, ...screen(p.x, p.y + 4.1 * S, p.z, 220 * S));
       }
+      between.update(pt, now, cam, me);
+      for (const q of cast.passages.values())
+        cast.put(
+          q.tag,
+          ...(q.y === null || Math.hypot(q.x - me.x, q.z - me.z) > 24 * S
+            ? [null]
+            : screen(q.x, q.y + (q.open ? 3.75 : 2.5) * S, q.z, 60 * S))
+        );
       // Race: the next gate glows. The server says which one that is.
       const c = cast.gate;
       if (gate && gate.c !== c) {
@@ -279,6 +289,7 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
       for (const f of people.values()) drop(f);
       for (const f of [...rides.values(), door, gate]) if (f) free(f.g, f.m);
       for (const g of trash) g.dispose();
+      between.dispose();
       scene.remove(root);
       cast.dispose();
     }

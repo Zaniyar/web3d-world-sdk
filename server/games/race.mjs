@@ -208,6 +208,13 @@ export default {
     }
     return false;
   },
+  /** For everyone outside: is a race on, and with how many? */
+  news(c, s) {
+    const on = [...s.racers.values()].filter((r) => !r.out && r.time === null);
+    return on.length && (s.phase === 'count' || s.phase === 'run')
+      ? { phase: s.phase, n: on.length, world: on[0].seat.world }
+      : null;
+  },
   view: (c, s) => ({
     phase: s.phase,
     at: s.at,

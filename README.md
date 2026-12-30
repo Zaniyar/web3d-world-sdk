@@ -1,36 +1,96 @@
-# Web3D.World: SDK, world format and room server
+<a href="https://web3d.world"><img src="docs/media/earth.webp" width="100%" alt="The Earth turns. Over its continents lie patches of worlds in different styles: drawn in ink, built from blocks, glowing at night. Next to it: One Earth. Many worlds."></a>
 
-One Earth, many worlds. People build real places in 3D, each in their own style, with their own code, on their own address. [Web3D.World](https://web3d.world) connects these worlds: visitors meet across them, carry one passport and walk through a portal from one world into the next.
+<p align="center">
+  <b><a href="https://web3d.world">web3d.world</a></b> &nbsp;·&nbsp;
+  <a href="#try-it-in-a-minute">Try it</a> &nbsp;·&nbsp;
+  <a href="#connect-your-world">Connect your world</a> &nbsp;·&nbsp;
+  <a href="docs/agent.md">Guide</a> &nbsp;·&nbsp;
+  <a href="examples">Examples</a>
+</p>
 
-This repository holds the parts a world needs for that, so that you can read them, run them yourself and improve them.
+### You built a city. It deserves people in it.
 
-**Initiator and concept author: Zaniyar Jahany.** Licence: [Apache 2.0](LICENSE). Parts from others: [NOTICE](NOTICE).
+People everywhere build real places in 3D, each in their own style, with their own code, on their own address. You open one, look around for a minute, nobody is there, you leave.
 
-## Try it
+This SDK puts them on one Earth. Your world stays yours, on your server, exactly as it is. But now others walk in, from every other world.
+
+## One race. Two worlds. The same second.
+
+<img src="docs/media/race.webp" width="100%" alt="Two browsers side by side. On the left a race car on the cobblestones of an old town, on the right a car made of toy blocks in a city of blocks. Each driver sees the other one as a hologram, at the same spot on the same course.">
+
+Left and right are **two different worlds** that lie on the same place on Earth. Two people, two browsers, one course. Each sees the other one drive past as a hologram, because in the other world that car is real.
+
+<sub>Recorded in our own two test worlds, on a slowed-down clock because the recording computer has no graphics card. The display on top belongs to web3d.world and is not part of this repository.</sub>
+
+## What your world gets
+
+| | |
+|---|---|
+| **People** | Everyone at the same place meets, even if they stand in different versions of it. |
+| **Things you use together** | Get into a car, a boat or a tram. Others get in with you, or ride along from the world next door. |
+| **One clock** | The same second and the same dice for everyone. Trams, lights and weather run in step, without a server of your own. |
+| **A portal** | People walk out of your world and into the next one, with the same name, passport and coins. |
+| **VR** *(beta)* | Walking, hands, names and a menu for Three.js worlds. Not yet tested on a real headset. |
+
+No build step, no dependencies. Three.js, or [no engine at all](examples/hallo-pur/world.js). And when your world runs on its own address, the SDK does nothing.
+
+## Try it in a minute
 
 Needs Node.js 22.13 or later.
 
-```
+```sh
+git clone https://github.com/Zaniyar/web3d-world-sdk && cd web3d-world-sdk
 npm install
 npm start
 ```
 
-Open http://localhost:4300 in two windows. Each window is a different person. Use the arrow keys to walk, `F` next to the car to get in, `E` to switch the lamp for everyone. "Switch on the spot" takes you to another version of the same square, where the people from the first one are still around you. When someone sits in the car there, stand next to it in your version: you can ride along.
+Open **http://localhost:4300/#hallo** in two windows. Each window is a different person. The example worlds are kept very plain on purpose, so that you can read their code in one go.
 
-## Connect your own world
+| Do this | And see |
+|---|---|
+| Walk with the arrow keys | You move in the other window too |
+| Press `F` next to the car | You drive, the other window watches |
+| "Switch on the spot" | Same place, different world, same company |
+| Stand next to the car in that other world | You can ride along |
 
-The guide is [docs/agent.md](docs/agent.md). It is written so that you can hand it to a coding agent, and it reads just as well for people. The smallest complete example is [examples/hallo/world.js](examples/hallo/world.js); [examples/hallo-pur](examples/hallo-pur/world.js) does the same without Three.js.
+## Connect your world
 
-You can test a world on your own computer before you publish it:
+**The short way:** give your coding agent this link and let it work.
 
-1. In your world, load the SDK from `http://localhost:4300/sdk/v1/` instead of `https://web3d.world/sdk/v1/`. The SDK only listens to the site it was loaded from.
-2. Start your development server and put `web3d.json` next to the page.
+```
+https://web3d.world/agent.md
+```
+
+**By hand** it is the same guide, [docs/agent.md](docs/agent.md). This is the heart of it:
+
+```js
+const SDK = 'https://web3d.world/sdk/v1/';
+const { connect } = await import(SDK + 'web3d.js');
+const { createPresence } = await import(SDK + 'scene.js');
+
+const link = await connect();                      // answers only inside Web3D.World, so never let your world wait for it
+const presence = createPresence(link, {            // draws the others and the portal, with your Three.js
+  THREE, scene, camera: () => camera, ground: (x, z) => 0,
+  basic: ({ color }) => new THREE.MeshBasicMaterial({ color, fog: false })
+});
+presence.placePortal(x, z, dx, dz, 0);
+link.ready();
+
+// in your render loop
+link.pose(me.x, me.y, me.z, me.dx, me.dz);
+presence.update(dt, me);
+```
+
+Add a small `web3d.json` that says where on Earth your world lies, and you are ready to test.
+
+**Test it on your own computer** before anything is online:
+
+1. In your world, load the SDK from `http://localhost:4300/sdk/v1/` instead of `https://web3d.world/sdk/v1/`. It only listens to the site it was loaded from.
+2. Start your development server, with `web3d.json` next to the page.
 3. Run `npm start -- http://localhost:5173/` with the address of your page. Mistakes in `web3d.json` are listed with a way to fix them.
-4. The page shows what your world has already told us: connected, ready, position, other travellers, portal. Open a second window to see multiplayer.
+4. Open `http://localhost:4300/#mine` in two windows. The page shows what already works: connected, ready, position, other travellers, portal.
 
-Change the SDK address back before you publish. `npm run check -- path/to/web3d.json` checks only the file.
-
-This local page is not the automatic test on web3d.world. That one also opens the world in a browser of its own and walks through the portal.
+Change the SDK address back before you publish. Then [submit your world](https://web3d.world/creators.html). An automatic test walks through it, and a person has a last look.
 
 ## What is where
 
@@ -47,18 +107,7 @@ This local page is not the automatic test on web3d.world. That one also opens th
 
 **Not included:** the website web3d.world with its globe, the passport service behind it, and the intake that tests and approves worlds.
 
-## Run the rooms on a server
-
-The room server accepts connections only from the address in `PUBLIC_ORIGIN`. Put a proxy with HTTPS in front that passes on WebSocket connections to `/live`. If you write your own client: close the socket with code 1000 when someone leaves on purpose. Any other ending counts as a lost connection, and the figure stays visible for a moment.
-
-| Variable | Meaning | Default |
-|---|---|---|
-| `PORT`, `BIND` | Where the server listens | 4300, `127.0.0.1` |
-| `PUBLIC_ORIGIN` | The address in the browser | `http://localhost:PORT` |
-| `DATA_DIR` | Folder for the database. Without it everything is forgotten when the server stops. | empty |
-| `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | Voice server. The local page has no microphone button; the variables serve your own page. | empty |
-
-`server/index.mjs` and `server/passport.mjs` are meant for development. They have no rate limits for new passports, no backup and no moderation. For a public service, bring your own accounts: `createLive()` in `server/live.mjs` needs only `db`, `auth`, `view`, `visitOf`, `leave`, `discover` and `award` from the passport. The example worlds always run on `127.0.0.1`, so visitors from elsewhere cannot load them.
+How to run the rooms on your own server: [docs/server.md](docs/server.md).
 
 ## Test
 
@@ -73,8 +122,10 @@ npm run test:browser     # two real browsers in the example worlds; CHROME_PATH 
 - Worlds run in step only as far as they use the shared clock, shared values and shared vehicles.
 - Everything here is young. `/sdk/v1/` on web3d.world stays compatible; the inside of the server may still change.
 
-## Name and logo
+## Licence, name and logo
 
-The licence covers the code. It does not cover the name "Web3D.World" or its logo. You may say that your world or server works with Web3D.World, but please do not present your own service as Web3D.World.
+[Apache 2.0](LICENSE), Copyright 2026 Zaniyar Jahany, initiator and concept author. Parts from others: [NOTICE](NOTICE).
+
+The licence covers the code. It does not cover the name "Web3D.World", its logo or the pictures in `docs/media`. You may say that your world or server works with Web3D.World, but please do not present your own service as Web3D.World.
 
 Contributions are welcome, see [CONTRIBUTING.md](CONTRIBUTING.md). Questions: hello@web3d.world

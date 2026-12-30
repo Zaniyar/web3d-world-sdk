@@ -461,6 +461,12 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
     );
   if (k.vr !== undefined && typeof k.vr !== 'boolean')
     bad('connect.vr', 'must be true or false.', 'true if the world has its own WebXR button.');
+  if (k.passages !== undefined && typeof k.passages !== 'boolean')
+    bad(
+      'connect.passages',
+      'must be true or false.',
+      'true if rifts and passages may appear at your places. Without it they never do.'
+    );
   // If a world says people can drive, the automatic test sits down at the wheel. It needs the keys for that.
   const can = [...new Set(list(opt(k.can, ['walk']), 'connect.can', 1, CAN.length))];
   if (can.some((v) => !CAN.includes(v)))
@@ -572,6 +578,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       level: 2,
       needs,
       vr: k.vr === true,
+      ...(k.passages === true && { passages: true }),
       can,
       ...(can.includes('drive') && { keys }),
       frame: frameOf(map),

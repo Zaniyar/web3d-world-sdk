@@ -206,9 +206,16 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       }, me);
       const p = cast.portal,
         c = cast.gate;
+      for (const b of cast.passages.values())
+        cast.put(
+          b.tag,
+          ...(b.y === null || Math.hypot(b.x - me.x, b.z - me.z) > 24 * S
+            ? [null]
+            : screen(b.x, b.y + (b.open ? 3.75 : 2.5) * S, b.z, 60 * S))
+        );
       if (p) cast.put(p.tag, ...screen(p.x, p.y + 4.1 * S, p.z, 220 * S));
       if (c) cast.put(c.tag, ...screen(c.x, c.y + 9 * S, c.z, 4000 * S));
-      if (!gl || (clear && !cast.people.size && !cast.rides.size && !p && !c)) return;
+      if (!gl || (clear && !cast.people.size && !cast.rides.size && !cast.passages.size && !p && !c)) return;
       const r = Math.min(devicePixelRatio, 1.5),
         W = Math.round(innerWidth * r),
         H = Math.round(innerHeight * r);
@@ -234,6 +241,20 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
           draw(shape(DOOR[1]), rel(p.x, y, p.z, yaw, 0, pt / 0.9, (1 - w2) * S, (1 + w2) * S, S), [0.73, 0.65, 1]);
         }
         clear = false;
+      }
+      for (const b of cast.passages.values()) {
+        if (b.y === null || hidden(b.x, b.y + 1.5 * S, b.z)) continue;
+        const yaw = Math.atan2(b.nx, b.nz),
+          rgb = b.side ? [0.73, 0.65, 1] : [0.56, 0.95, 0.89];
+        clear = false;
+        if (b.open) {
+          const y = b.y + 1.76 * S;
+          draw(shape(DOOR[0]), rel(b.x, y, b.z, yaw, 0, 0, 0.62 * S, 0.87 * S, S), [0.56, 0.95, 0.89]);
+          draw(shape(DOOR[1]), rel(b.x, y, b.z, yaw, 0, 0, 0.6 * S, 0.85 * S, S), [0.73, 0.65, 1]);
+        } else {
+          draw(shape(DOOR[1]), rel(b.x, b.y + 1.45 * S, b.z, pt * 0.7, pt * 0.4, 0, 0.26 * S), [0.93, 1, 1]);
+          draw(shape(DOOR[2]), rel(b.x, b.y + 1.45 * S, b.z, pt, 0, 0, 0.5 * S, 0.7 * S, 0.5 * S), rgb);
+        }
       }
       if (c) {
         const g = (c.shape ??= ring(c.radius, 0.35, true, 64, 8));

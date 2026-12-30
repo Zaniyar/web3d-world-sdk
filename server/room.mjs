@@ -386,6 +386,15 @@ export class Room {
     const x = this.game(world, id);
     return x ? x.rule.view(x.ctx, x.state) : null;
   }
+  /** The game to talk about outside: one that is on, or one that is about to start. Rules say so themselves with news(). */
+  news() {
+    let best = null;
+    for (const x of this.games.values()) {
+      const v = x.rule.news?.(x.ctx, x.state);
+      if (v && !(best?.n >= v.n)) best = { rule: x.ctx.conf.rule, ...v };
+    }
+    return best;
+  }
   tell(x) {
     const m = { t: 'game', id: x.ctx.id, state: x.rule.view(x.ctx, x.state) };
     for (const s of x.ctx.seats()) s.send(m);

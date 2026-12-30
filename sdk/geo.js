@@ -39,3 +39,17 @@ export function distance(lat1, lon1, lat2, lon2) {
     c = Math.cos(((lat1 + lat2) * Math.PI) / 360);
   return Math.hypot((lat2 - lat1) * k, (((lon2 - lon1 + 540) % 360) - 180) * k * c);
 }
+/** Where someone comes out of a passage: a step in front of the light, on the side from which the first person came, looking away from it. */
+export function exitOf({ lat, lon, bearing }, step = 1.4) {
+  const b = (bearing + 180) % 360,
+    a = (b * Math.PI) / 180;
+  return {
+    lat: lat + (Math.cos(a) * step) / 111320,
+    lon: lon + (Math.sin(a) * step) / (111320 * Math.cos((lat * Math.PI) / 180)),
+    bearing: b
+  };
+}
+/** Compass direction from one point to another, 0 north, 90 east. Good for short distances. */
+export function heading(lat1, lon1, lat2, lon2) {
+  return ((Math.atan2((lon2 - lon1) * Math.cos((lat1 * Math.PI) / 180), lat2 - lat1) * 180) / Math.PI + 360) % 360;
+}

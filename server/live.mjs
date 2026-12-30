@@ -4,11 +4,12 @@
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { covers } from '../sdk/area.js';
-import { distance } from '../sdk/geo.js';
+import { distance, heading } from '../sdk/geo.js';
 import { MODES } from '../sdk/wire.js';
 import { Best } from './best.mjs';
 import { Kept } from './kept.mjs';
 import { createPads } from './pad.mjs';
+import { Passages } from './passages.mjs';
 import { LIMITS, Room } from './room.mjs';
 import { ticket } from './voice.mjs';
 import race from './games/race.mjs';
@@ -72,7 +73,9 @@ export function createLive({
   now = Date.now,
   people = LIMITS.people,
   voice = null,
-  ended = () => []
+  rifts = [],
+  ended = () => [],
+  past = () => []
 }) {
   let region = regions(worlds);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 }),
@@ -88,6 +91,15 @@ export function createLive({
     for (const r of rooms.values()) r.cast(world, m);
   });
   const best = new Best(db, now);
+  const passages = (passports.passages = new Passages({
+    db,
+    now,
+    worlds,
+    rifts,
+    tell: (list) => {
+      for (const c of all) send(c, { t: 'passages', list });
+    }
+  }));
   const put = db.prepare('INSERT INTO room VALUES(?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data'),
     cut = db.prepare('DELETE FROM room WHERE id=?');
   // If you block someone, you no longer see or hear them, nor they you. This holds in every world.
@@ -145,7 +157,7 @@ export function createLive({
       c.ws.terminate();
       return;
     }
-    const d = bytes ? m : JSON.stringify(m);
+    const d = bytes || typeof m === 'string' ? m : JSON.stringify(m);
     stats.out += d.length;
     c.ws.send(d);
   };
@@ -154,6 +166,8 @@ export function createLive({
     const c = { ws, pid: null, heard: performance.now(), mute: false, budget: BURST, visit: null, room: null };
     all.add(c);
     send(c, globe());
+    send(c, { t: 'passages', list: passages.list });
+    tellNow(c, groups());
     const heard = () => {
       c.heard = performance.now();
       if (c.mute) {
@@ -211,8 +225,15 @@ export function createLive({
       byPass.set(pid, c);
       send(c, { t: 'ok' });
       refresh(pid);
+      tellNow(c, groups());
       return;
     }
+    if (m.t === 'sign')
+      return send(c, {
+        t: 'answer',
+        n: m.n,
+        ...(c.pid ? passages.name(c.pid, String(m.id), m.on === true) : { ok: false, error: 'not_there' })
+      }); // the name next to a light, from anywhere
     if (m.t === 'hall') {
       if (m.on === true) enter(c, num(m.style, 0, STYLES - 1) ? Math.floor(m.style) : 0);
       else if (c.hall) quit(c);
@@ -299,19 +320,46 @@ export function createLive({
       m.t === 'moment'
     )
       send(c, { t: 'answer', n: m.n, ...c.room[m.t](c.pid, m) });
-    else if (m.t === 'play') send(c, { t: 'answer', n: m.n, ...c.room.play(c.pid, m) });
+    else if (m.t === 'light') {
+      const r =
+        c.skip && passages.near(c.visit.world, c.pos ?? {})?.id === c.skip
+          ? { ok: false, error: 'no_rift' }
+          : passages.light(c.pid, c.visit.world, c.pos);
+      send(c, { t: 'answer', n: m.n, ...r });
+      if (r.ok) {
+        c.rift = undefined;
+        rift(c);
+      }
+    } else if (m.t === 'play') send(c, { t: 'answer', n: m.n, ...c.room.play(c.pid, m) });
   }
   /** According to the server someone stands here: used for the globe and for stamps at special places. */
   function stood(c, pos) {
     const w = worlds.get(c.visit?.world);
     if (!pos || !w) return;
     c.pos = pos;
+    rift(c);
+    if (pos.mode !== 'fly') {
+      const p = c.trail.at(-1);
+      if (!p || distance(p.lat, p.lon, pos.lat, pos.lon) >= 2) {
+        c.trail.push({ lat: pos.lat, lon: pos.lon });
+        if (c.trail.length > 14) c.trail.shift();
+      }
+    }
     for (const p of w.places)
       if (!c.found.has(p.id) && distance(pos.lat, pos.lon, p.lat, p.lon) <= p.radius) {
         c.found.add(p.id);
         const got = passports.discover(c.pid, w.id, p);
         if (got) send(c, { t: 'place', ...got });
       }
+  }
+  /** Tells someone that they stand at one side of a rift, and when they have left it. */
+  function rift(c) {
+    let n = passages.near(c.visit.world, c.pos, c.rift);
+    if (n?.id === c.skip) n = null;
+    const key = (x) => (x ? x.id + x.side : x);
+    if (key(n) === key(c.rift)) return;
+    c.rift = n;
+    send(c, { t: 'rift', at: n && { ...n, mine: passages.has(c.pid, n.id, n.side) } });
   }
   /** Onto the square, or into another version of it. May arrive any number of times; the browser repeats it after an interruption. */
   function enter(c, style = 0) {
@@ -339,12 +387,17 @@ export function createLive({
     c.room?.leave(c.pid ?? c.guest);
     c.room = c.visit = c.hall = c.guest = null;
   }
-  function seat(c, world) {
-    const area = world === HALL ? HALL : region.get(world); // already seated? Then you stay with the same people
+  /** The room this person would come into: already seated? Then you stay with the same people. Otherwise the fullest one with a free place. */
+  function roomFor(pid, area) {
     for (const r of rooms.values()) if (r.area === undefined) r.area = r.id.slice(0, r.id.lastIndexOf('#'));
-    let r =
-      [...rooms.values()].find((x) => x.area === area && (x.seats.has(c.pid) || x.rides.waits(c.pid))) ??
-      [...rooms.values()].filter((x) => x.area === area && x.size < people).sort((a, b) => b.size - a.size)[0];
+    return (
+      [...rooms.values()].find((x) => x.area === area && (x.seats.has(pid) || x.rides.waits(pid))) ??
+      [...rooms.values()].filter((x) => x.area === area && x.size < people).sort((a, b) => b.size - a.size)[0]
+    );
+  }
+  function seat(c, world) {
+    const area = world === HALL ? HALL : region.get(world);
+    let r = roomFor(c.pid, area);
     if (!r) {
       let n = 1;
       while (rooms.has(`${area}#${n}`)) n++;
@@ -356,6 +409,7 @@ export function createLive({
   }
   /** After every journey and every change of name: name and world always come from the passport, never from the browser. */
   function refresh(pid) {
+    passages.check();
     const c = byPass.get(pid);
     if (!c) {
       const v = passports.visitOf(pid);
@@ -381,7 +435,12 @@ export function createLive({
       c.room.rename(pid, p.name, p.hue);
       return;
     }
+    // Brought here by a passage is not the same as having found it: this side does not count during that visit.
     c.pos = null;
+    c.trail = [];
+    c.rift = undefined;
+    c.skip = v && c.via?.world === v.world ? c.via.id : null;
+    if (v) c.via = null;
     c.visit = v;
     if (!v) {
       c.room?.leave(pid);
@@ -392,6 +451,7 @@ export function createLive({
     c.room.join(pid, { name: p.name, hue: p.hue, world: v.world, send: (m) => send(c, m) });
   }
   function kick(pid) {
+    passages.check();
     for (const r of rooms.values()) r.leave(pid);
     const c = byPass.get(pid);
     if (c) {
@@ -404,6 +464,7 @@ export function createLive({
   /** Worlds were added or removed. Anyone standing in a closed one is shown out. */
   function remap(closed = []) {
     region = regions(worlds);
+    passages.check();
     setImmediate(tidy);
     if (!closed.length) return;
     for (const c of all) {
@@ -427,6 +488,97 @@ export function createLive({
         if (dots.length < 500) dots.push([+c.pos.lat.toFixed(2), +c.pos.lon.toFixed(2), c.hue]);
       }
     return { t: 'globe', dots, count, online: byPass.size };
+  }
+  // ---- What is going on, for the globe, the list of worlds and the people list. Numbers and worlds only, never names or positions.
+  /** One group per room, because people in one room can meet, whichever version of the place they are in. */
+  function groups() {
+    const out = [];
+    let hall = [];
+    for (const r of rooms.values()) {
+      const seats = [...r.seats.values()].filter((s) => s.here && s.pos && !s.lostAt);
+      if (!seats.length) continue;
+      if (r.id.startsWith(HALL)) {
+        hall = hall.concat(seats);
+        continue;
+      }
+      out.push({ room: r, seats, game: r.news() });
+    }
+    return {
+      list: out.sort((a, b) => b.seats.length - a.seats.length).slice(0, 80),
+      hall,
+      tied: new Set([...blocks].flatMap((k) => k.split('|')))
+    };
+  }
+  const count = (g, seats) => {
+    const worlds = {};
+    let riding = 0;
+    for (const s of seats) {
+      worlds[s.world] = (worlds[s.world] || 0) + 1;
+      if (s.pos.mode === 'ride' || s.pos.mode === 'car') riding++;
+    }
+    return { n: seats.length, worlds, riding, game: g.game };
+  };
+  /** Everybody is told about others only: not about themselves, and not about anyone they blocked or who blocked them. */
+  function tellNow(c, all) {
+    const tied = c.pid && all.tied.has(c.pid),
+      me = c.pid ?? c.guest,
+      own = (g) => !!c.pid && g.room === c.room,
+      events = past(c.pid),
+      say = (list, hall) => JSON.stringify({ t: 'now', groups: list, hall, past: events });
+    let m;
+    if (!tied && !all.list.some(own) && !all.hall.some((s) => s.pid === me))
+      m =
+        (all.plain ??= new Map()).get(events) ??
+        all.plain
+          .set(
+            events,
+            say(
+              all.list.map((g) => count(g, g.seats)),
+              all.hall.length
+            )
+          )
+          .get(events); // the same for almost everybody
+    else {
+      const others = (seats) => seats.filter((s) => s.pid !== me && !(tied && blocked(c.pid, s.pid)));
+      m = say(
+        all.list
+          .map((g) => [g, others(g.seats)])
+          .filter(([, l]) => l.length)
+          .map(([g, l]) => ({ ...count(g, l), ...(own(g) && { mine: true }) })),
+        others(all.hall).length
+      );
+    }
+    if (m !== c.told) send(c, (c.told = m));
+  }
+  /** Straight to the others: a point where one of them has just walked, a few metres away and looking at them. The traveller names only the world, never a person. */
+  function beside(pid, world) {
+    const w = worlds.get(world),
+      r = w && roomFor(pid, region.get(world));
+    if (!r) return null;
+    const all = [...r.seats.values()].filter(
+        (s) => s.here && s.pos && !s.lostAt && s.pid !== pid && !blocked(pid, s.pid) && covers(w, s.pos.lat, s.pos.lon)
+      ),
+      own = all.filter((s) => s.world === world),
+      at = (s) => s.pos;
+    const crowd = (s) =>
+        all.filter((o) => distance(at(s).lat, at(s).lon, at(o).lat, at(o).lon) < 40).length -
+        (at(s).mode === 'fly' ? 100 : at(s).mode === 'ride' ? 0.5 : 0),
+      s = (own.length ? own : all).sort((a, b) => crowd(b) - crowd(a))[0];
+    if (!s) return null;
+    const p = at(s),
+      far = (q) => distance(p.lat, p.lon, q.lat, q.lon),
+      fine = (q) => far(q) >= 4 && far(q) <= 30 && covers(w, q.lat, q.lon),
+      spot =
+        byPass.get(s.pid)?.trail?.findLast(fine) ??
+        w.arrivals.filter((a) => far(a) <= 60).sort((a, b) => far(a) - far(b))[0] ??
+        p;
+    return {
+      id: 'near',
+      name: '',
+      lat: spot.lat,
+      lon: spot.lon,
+      bearing: far(spot) < 0.5 ? p.bearing : heading(spot.lat, spot.lon, p.lat, p.lon)
+    };
   }
   const tidy = () => {
       try {
@@ -453,6 +605,8 @@ export function createLive({
     const g = globe(),
       small = { t: 'globe', dots: [], count: g.count, online: g.online };
     for (const c of all) send(c, c.room && !c.hall ? small : g);
+    const here = groups();
+    for (const c of all) tellNow(c, here);
     keep();
     for (const r of rooms.values())
       if (r.area === HALL) {
@@ -466,6 +620,7 @@ export function createLive({
         cut.run(r.id);
       }
   }, GLOBE);
+  const watch = setInterval(() => passages.check(), 15000); // a new rift appears, a world went away, a name was removed
   let beatAt = performance.now();
   const beat = setInterval(() => {
     const t = performance.now(),
@@ -495,10 +650,20 @@ export function createLive({
       ? { id: 'here', name: '', lat: p.lat, lon: p.lon, bearing: p.bearing }
       : null;
   }
+  /** Through a passage: only from where it stands, and only to its other end. */
+  function through(pid, world, id) {
+    const c = byPass.get(pid);
+    const at = c?.visit && !c.hall ? passages.through(c.visit.world, c.pos, id, world) : null;
+    if (at) c.via = { world, id };
+    return at;
+  }
   return {
     refresh,
     kick,
     here,
+    beside,
+    through,
+    passages,
     remap,
     tidy,
     kept,
@@ -510,6 +675,7 @@ export function createLive({
       clearInterval(tick);
       clearInterval(slow);
       clearInterval(beat);
+      clearInterval(watch);
       clearInterval(hourly);
       pads.close();
       keep();

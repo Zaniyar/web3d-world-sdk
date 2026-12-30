@@ -416,6 +416,7 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `connect.check` | Required together with `area`. One to three known points: real coordinates from a map (`lat`, `lon`) and where the same point lies in your scene (`x`, `z`). At least one should be 100 m or more from the map point. We compare them: more than 20 m off, or 2 % of the distance, does not pass. |
 | `connect.arrivals` | 1 to 12 spots inside the area where travellers arrive. `bearing`: where they look, 0 north, 90 east. The first is the default. |
 | `connect.places` | Up to 20 spots inside the area that give a stamp in the passport, `radius` 3 to 300 metres |
+| `connect.passages` | `true` lets visitors leave lights and lasting passages at your `connect.places`, leading to places in other worlds. They are drawn by the SDK on top of your world and stored on our server; your files stay as they are. Off unless you set it. Set it back to `false` and they are gone from your world. Ask the creator before you switch it on |
 | `connect.can` | Optional: what visitors can do themselves, out of `walk`, `drive`, `ride`, `fly`. Without it: `["walk"]`. `drive` needs a shared vehicle with a driver's seat, `ride` a shared thing with a seat. |
 | `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
 | `connect.needs` | `["webgpu"]` only if the world does not run without it |
@@ -427,6 +428,25 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 Several worlds may cover the same place, in another style or another time. Nobody owns a place. Travellers can switch on the spot between worlds that both cover it, so an honest outline brings you visitors: where you have built nothing, nobody lands in your world.
 
 ## 6. Test until it passes
+
+### On your own computer first
+
+The open version of our SDK brings a small travel page. It runs the rooms and a simple passport on your computer, so you can see arrival, other people, vehicles and the portal before anything is online. It needs Node.js 22.13 or later:
+
+```sh
+git clone https://github.com/Zaniyar/web3d-world-sdk && cd web3d-world-sdk   # outside the project of the world
+npm install
+npm start -- http://localhost:5173/        # the address where your page runs
+```
+
+1. While you test, load the SDK from `http://localhost:4300/sdk/v1/` instead of `https://web3d.world/sdk/v1/`. It only listens to the site it was loaded from.
+2. `web3d.json` has to lie next to the page. Mistakes in it are listed with a way to fix them.
+3. If you send `frame-ancestors` or `script-src`, allow `http://localhost:4300` there too while you test.
+4. Open `http://localhost:4300/#mine` in two windows. Each window is a different person.
+
+**Change the SDK address back** to `https://web3d.world/sdk/v1/` before you publish, and remove what you allowed for `localhost`. If you cannot run this, go on with the check. The local page does not replace it.
+
+### Our check
 
 Try the world on its own address first: it must behave exactly as before. Then publish it the way this project is usually published (ask the creator first) and run our check. If you cannot publish it yourself, tell the creator exactly which files to upload and wait. The check opens the world in a real browser without a graphics card and publishes nothing:
 

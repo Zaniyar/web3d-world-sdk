@@ -262,6 +262,8 @@ class Link {
       for (const p of m.list) for (const t of this.rides.values()) if (t.no === p.no) t.move(p);
     if (m.type === 'held') this.rides.get(this.cfg.id + '/' + m.id)?.hold(m);
     if (m.type === 'seat') this.inRoom.then(() => this.board(m)); // came from a neighbouring version of this place to ride along
+    if (m.type === 'passages') this.passages = m.list;
+    if (m.type === 'rift') this.rift = m.at; // what visitors left between worlds, drawn by createPresence()
     if (m.type === 'offline' || m.type === 'online') this.online = m.type === 'online';
     if (m.type === 'moment') this.moment = { hour: m.hour, month: m.month }; // light and season; whether for everyone or for this traveller only is up to "moment" in your description. time() stays the shared clock
     if (m.type === 'room') this.enter(m);
@@ -304,6 +306,7 @@ class Link {
   /** Up to ten times a second: where the traveller stands, in the world's own units. dir is the view vector. */
   pose(x, y, z, dx, dz, mode = 'walk') {
     const now = performance.now();
+    this.at = { x, y, z, dx, dz };
     if (now - this.lastPose < 100) return;
     this.lastPose = now;
     const [lat, lon] = toGeo(this.frame, x, z);
@@ -329,6 +332,10 @@ class Link {
   /** The traveller walked through the portal. Without a destination the chooser opens. */
   portal(to = null) {
     this.port.postMessage({ type: 'portal', to });
+  }
+  /** The traveller walked through a passage between two worlds. createPresence() notices this for you. */
+  passage(id) {
+    this.port.postMessage({ type: 'passage', id });
   }
   /** Where your portal stands and which way it faces. createPresence() reports this for you; call it if you draw your own portal. */
   portalSpot(x, z, dx, dz) {

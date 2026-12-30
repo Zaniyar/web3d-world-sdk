@@ -34,6 +34,8 @@ export class Cast {
       S: 1 / (link.frame.unit ?? 1),
       people: new Map(),
       rides: new Map(),
+      passages: new Map(),
+      rift: null,
       portal: null,
       gate: null
     });
@@ -42,6 +44,8 @@ export class Cast {
     this.tags.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:40';
     document.body.append(this.tags);
     this.hooks = [
+      ['passages', (m) => this.passed(m.list)],
+      ['rift', (m) => this.torn(m.at)],
       ['peers', (m) => this.sync(m.peers)],
       [
         'offer',
@@ -88,6 +92,8 @@ export class Cast {
     };
     addEventListener('click', this.tap);
     for (const [n, f] of this.hooks) link.on(n, f);
+    if (link.passages) this.passed(link.passages, true);
+    if (link.rift) this.torn(link.rift);
     this.gates = link.cfg.games?.find((g) => g.id === 'race')?.gates ?? [];
     this.unrace = link.game('race').on((s) => {
       const me = s?.racers.find((r) => r.id === link.room?.you),
@@ -275,6 +281,103 @@ export class Cast {
     this.link.portalSpot(x, z, dx, dz);
   }
 
+  // ---- What visitors leave between worlds. Our server keeps it, the world itself has nothing to do with it. See passage.js.
+  /** Lights and open passages in this world. early: they were here before the person came, so nothing lights up now. */
+  passed(list, early = !this.told) {
+    this.told = true;
+    const { link, S } = this,
+      now = performance.now(),
+      seen = new Set();
+    for (const v of list) {
+      seen.add(v.id);
+      let p = this.passages.get(v.id);
+      const [x, z] = link.local(v.lat, v.lon),
+        [nx, nz] = dirOf(link.frame, v.bearing);
+      if (!p || Math.hypot(p.x - x, p.z - z) > 0.01 * S) {
+        p?.tag.remove();
+        this.passages.set(
+          v.id,
+          (p = {
+            id: v.id,
+            side: v.side,
+            x,
+            z,
+            y: null,
+            nx,
+            nz,
+            open: false,
+            openAt: null,
+            born: now,
+            fresh: !early,
+            was: null,
+            armed: false,
+            busy: false,
+            tag: this.tag(
+              '',
+              'padding:5px 14px;background:rgba(6,18,28,.8);color:#eafffb;text-align:center;box-shadow:inset 0 0 0 1px rgba(143,243,228,.5)'
+            )
+          })
+        );
+      }
+      if (v.open && !p.open) p.openAt = early ? 0 : now;
+      if (!v.open) p.openAt = null;
+      p.open = v.open;
+      p.busy = !!v.busy;
+      const text = v.title + '|' + v.note;
+      if (p.text !== text) {
+        p.text = text;
+        p.title = v.title;
+        const b = document.createElement('b'),
+          n = document.createElement('span');
+        b.textContent = v.title;
+        n.textContent = v.note;
+        b.style.cssText = 'display:block;font-weight:650';
+        n.style.cssText = 'display:block;font-weight:500;font-size:11.5px;opacity:.82';
+        p.tag.style.borderRadius = '14px';
+        p.tag.replaceChildren(b, ...(v.note ? [n] : []));
+      }
+    }
+    for (const [id, p] of this.passages)
+      if (!seen.has(id)) {
+        p.tag.remove();
+        this.passages.delete(id);
+      }
+  }
+  /** The person stands at one side of a rift: the crack opens in front of them. */
+  torn(at) {
+    if (at && this.rift?.id === at.id && this.rift.side === at.side) {
+      Object.assign(this.rift, at);
+      return;
+    }
+    const w = this.link.at;
+    this.rift = null;
+    if (!at || !w) return;
+    const d = 2.4 * this.S,
+      x = w.x + w.dx * d,
+      z = w.z + w.dz * d;
+    this.rift = { ...at, x, z, y: this.ground(x, z, w.y), nx: -w.dx, nz: -w.dz, born: performance.now() };
+  }
+  /** Whoever walks through an open passage leaves for the other world. Someone who just came out has to step away first. */
+  cross(me, jump = false) {
+    let gone = false;
+    const S = this.S;
+    for (const p of this.passages.values()) {
+      p.y = p.y === null ? this.ground(p.x, p.z, me.y) : p.y;
+      const dx = me.x - p.x,
+        dz = me.z - p.z,
+        d = Math.hypot(dx, dz) / S,
+        side = Math.sign(dx * p.nx + dz * p.nz);
+      if (d > 2.6) p.armed = true;
+      if (p.open && p.armed && p.was && side !== p.was && d < 1.7 && !jump && !gone) {
+        p.armed = false;
+        gone = true;
+        this.link.passage(p.id);
+      }
+      p.was = side || p.was;
+    }
+    return gone;
+  }
+
   /** Once per frame, before drawing. me: { x, y, z } */
   step(dt, me) {
     const { link, S } = this,
@@ -394,6 +497,10 @@ export class Cast {
       const back = (q.x - ox) * q.dx + (q.z - oz) * q.dz < 0;
       q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / (0.9 + 0.5 * Math.min(4, q.pace))) * dt;
     }
+    const was = this.last,
+      jump = !!was && Math.hypot(me.x - was[0], me.z - was[1]) > 5 * this.S,
+      gone = this.cross(me, jump);
+    this.last = [me.x, me.z]; // being put somewhere else is not walking through
     const p = this.portal;
     if (p) {
       const dx = me.x - p.x,
@@ -405,7 +512,9 @@ export class Cast {
         p.armed &&
         p.side &&
         side !== p.side &&
-        d < 2.6 * S
+        d < 2.6 * S &&
+        !jump &&
+        !gone
       ) {
         p.armed = false;
         link.portal();
@@ -422,6 +531,7 @@ export class Cast {
     this.tags.remove();
     this.people.clear();
     this.rides.clear();
+    this.passages.clear();
     this.link.ground = null;
   }
 }
