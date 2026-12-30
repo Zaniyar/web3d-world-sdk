@@ -12,7 +12,7 @@
 
 People everywhere build real places in 3D, each in their own style, with their own code, on their own address. You open one, look around for a minute, nobody is there, you leave.
 
-This SDK puts them on one Earth. Your world stays yours, on your server, exactly as it is. But now others walk in, from every other world.
+This SDK puts them on one Earth. Your world stays yours, on your server, exactly as it is. But now others walk in, from the worlds next door.
 
 ## One race. Two worlds. The same second.
 
@@ -68,8 +68,11 @@ const SDK = 'https://web3d.world/sdk/v1/';
 const { connect } = await import(SDK + 'web3d.js');
 const { createPresence } = await import(SDK + 'scene.js');
 
-const link = await connect();                      // answers only inside Web3D.World, so never let your world wait for it
-const presence = createPresence(link, {            // draws the others and the portal, with your Three.js
+// answers only inside Web3D.World, so never let your world wait for it
+const link = await connect();
+
+// draws the others and the portal, with your Three.js
+const presence = createPresence(link, {
   THREE, scene, camera: () => camera, ground: (x, z) => 0,
   basic: ({ color }) => new THREE.MeshBasicMaterial({ color, fog: false })
 });
