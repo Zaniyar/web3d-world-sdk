@@ -1,0 +1,466 @@
+# Connect a 3D world to Web3D.World
+
+**If a creator gave you this link, this page is your whole task.** They want the 3D world in the current project connected to Web3D.World. You need no further instructions: work through steps 1 to 7 in order, and ask only where a step tells you to.
+
+Web3D.World is a globe of 3D worlds that other people built. Visitors dive into a world, meet others there, keep one passport with money and energy, and walk through a portal into the next world. The world stays on its own address with its own code, look and controls. Our site shows it in an iframe and talks to it through a small SDK (version 1).
+
+## The job in short
+
+1. Read the code of the world, then build in the SDK: arrival, other travellers, portal.
+2. Ask the creator four short questions, then write `web3d.json` next to the page.
+3. Let the creator publish it the way this project is usually published, run our check, and fix what it reports until it passes.
+4. Tell the creator to submit the world themselves.
+
+## Rules
+
+- **Do not change how the world looks or plays,** except where a step below asks for it.
+- **It must keep working on its own address exactly as before,** also when web3d.world cannot be reached.
+- **Ask before you write the creator's name, link or consent.** Never make up an answer and never consent for them.
+- **Never submit the world and never confirm anything for the creator.** You may run the check. It publishes nothing.
+- **Do not publish or deploy without the creator's yes,** unless they already told you to.
+- **Our check and this page never need passwords, keys or private files.** Do not send any.
+
+**Licence.** You may use the SDK under the [Apache License 2.0](https://web3d.world/sdk/v1/LICENSE), Copyright 2026 Zaniyar Jahany. It covers the SDK and the code examples on this page. The world stays the creator's own, under the licence they choose.
+
+You need the code of a 3D world that runs in the browser and shows a real place on Earth. If the current project is something else, ask the creator where the world is. If it has no public `https://` address yet, do steps 1 to 5 first and then ask where it will be published.
+
+## 1. Find out about the world
+
+Look in the code for:
+
+- the axes and the scale: how many metres is one unit, where is north, what is the ground plane. The SDK expects **y up** and the ground in **x and z**. If your engine has z up, swap the axes in the calls below.
+- a point whose real coordinates you know. Geographic worlds usually have an origin (lat, lon) in the code.
+- **which part of the Earth the world really covers.** Your world lies over the real Earth like a layer, so we need its exact outline. Take it from what is built: the bounding box or tile list of the map data, the edge of the terrain, or the outer houses and streets. Leave out empty ground, sea and backdrop that nobody can reach. Water that people can cross by boat belongs to it.
+- one to three landmarks inside the world, such as a church, a bridge or a street corner, with their position in the scene. Look up their real coordinates **on a map or in the source data**, not by converting them from the scene. They prove that scale and north are right. If you cannot open a map, ask the creator for one: a right click on the church in an online map shows both numbers. Never move a number until the check passes, because travellers would then arrive in the wrong spot. If you know a coordinate only roughly, say so in your report.
+- where the position and view direction of the player live, and how to move the player to another spot at once.
+- the render loop, and the moment when loading is finished.
+
+If the world has a start screen, skip it when the world runs inside Web3D.World, because the visitor has already chosen it. If that screen explained the controls or the goal, show this in the world for a few seconds instead. Pointer lock and sound still need a first click into the world.
+
+## 2. Build in the SDK
+
+Load it only when the page runs inside another page, so that nothing changes on your own address:
+
+```js
+// web3d-link.js
+const SDK = 'https://web3d.world/sdk/v1/';
+
+// Step 1: say hello. Call it first, before the heavy loading starts.
+export async function openWeb3D() {
+  if (window.parent === window) return null;                        // running on its own
+  try {
+    const [{ connect, dirOf }, { createPresence }] = await Promise.all([
+      import(/* @vite-ignore */ /* webpackIgnore: true */ SDK + 'web3d.js'),
+      import(/* @vite-ignore */ /* webpackIgnore: true */ SDK + 'scene.js')
+    ]);
+    return { link: await connect(), dirOf, createPresence };        // never resolves inside any other site
+  } catch (e) { console.warn('Playing without Web3D.World', e); return null; }
+}
+
+// Step 2: join, as soon as the scene and the player exist.
+export function joinWeb3D({ link, dirOf, createPresence }, { THREE, scene, getCamera, groundAt, material, player }) {
+  const put = ({ lat, lon, bearing }) => {                          // bearing: 0 north, 90 east
+    const [x, z] = link.local(lat, lon), [dx, dz] = dirOf(link.frame, bearing);
+    player.moveTo(x, z, dx, dz);                                    // at once, no walking. In a wall or in water: the nearest free spot
+  };
+  put(link.arrival);
+  link.on('place', put);                                            // moved here from a neighbouring world
+
+  const presence = createPresence(link, {
+    THREE, scene,
+    camera: getCamera,                                              // () => the current camera
+    ground: groundAt,                                               // (x, z, h) => height of the ground
+    basic: material                                                 // ({ color }) => an unlit material
+  });
+  const [dx, dz] = dirOf(link.frame, link.arrival.bearing), m = 1 / (link.frame.unit ?? 1);
+  const x = player.x + dx * 12 * m, z = player.z + dz * 12 * m;     // 12 metres ahead
+  presence.placePortal(x, z, dx, dz, groundAt(x, z, 0));
+
+  return {
+    link,
+    ready: () => link.ready(),
+    update(dt) {                                                    // once per frame, dt in seconds
+      link.pose(player.x, player.y, player.z, player.dx, player.dz);
+      presence.update(dt, player);
+    }
+  };
+}
+```
+
+`player.x, y, z` is the position in world units, `y` at the feet. `player.dx, dz` is the horizontal view direction. For `material`, `({ color }) => new THREE.MeshBasicMaterial({ color, fog: false })` fits most Three.js worlds; with a WebGPU renderer use `MeshBasicNodeMaterial`. If your world computes exposure or colour in its own shaders or in post-processing, the figures and the portal can come out too dark or too bright. Then return a material that goes through the same steps as yours, and compare: the portal should be light turquoise (`#8ff3e4`). If tone mapping washes it out to white, darken the colour first. In a world with bloom and tone mapping, squaring the three linear colour values worked.
+
+Then in the world:
+
+```js
+let web3d = null;
+const hello = openWeb3D();                      // at the very start. Do not await it here
+// ... load and build the world as always, and wait until that is done ...
+hello.then((w) => {
+  if (!w) return;                               // on its own address: nothing changes
+  web3d = joinWeb3D(w, { /* ... */ });          // skip the start screen here
+  web3d.ready();                                // when everything is loaded and the player stands in place
+});
+// in the render loop:
+web3d?.update(dt);
+```
+
+**Never hold up the world for the answer.** If someone shows the world inside another website, the answer never comes, and the world has to start as usual.
+
+Three things are required, and the automatic test checks each of them:
+
+| Part | How | What the test does |
+|---|---|---|
+| **Passport and arrival** | `link.arrival`, `link.on('place')`, `link.pose()`, `link.ready()` | arrives at your first arrival point, then moves the traveller to others |
+| **Multiplayer** | `createPresence()`, or `link.on('peers')` and your own figures | puts a second traveller in front of the first |
+| **Portal** | `presence.placePortal()`, or `link.portalSpot()` and `link.portal()` | walks through it |
+
+**Tell us how the visitor moves.** Our server accepts 14 metres per second on foot, with a single jump now and then for a teleport. Faster positions are ignored, and the others then see the visitor standing still. If your world lets people cycle, drive or fly by its own means, add the way as the last value: `link.pose(x, y, z, dx, dz, 'bike')` up to 28 m/s, `'car'` up to 90, `'fly'` up to 320. On foot, leave it out. Vehicles that people share, boats included, need no such value, see "Vehicles" below: while someone sits, the server uses the place of the vehicle.
+
+Place the portal where a visitor sees it soon after arriving and can walk through it from both sides. The example puts it 12 metres ahead without looking. Check that no wall, lamp or water is in the way, also for a few metres behind it, and turn it aside if needed. One portal is enough, near the arrival point where the visitor lands.
+
+Many visitors come by phone. Follow every `resize` event with the canvas and the camera, and let people move and look around by touch if the world can do that on its own address. The test turns the window to 412 by 860 at the end and reports a hint if the picture does not follow.
+
+The Web3D.World display floats over the top of the window. Move your own controls below `var(--web3d-top)`, which the SDK sets on the page.
+
+A round button for time, season and style can float in the **bottom right corner**, over your world. Whatever lies under it cannot be clicked or tapped. The SDK sets `--web3d-corner-w` and `--web3d-corner-h` to the width and height of that corner, about 110 to 130 pixels, and to 0 while the button is not there. Keep your own buttons out of it, above all "Get in" on a phone:
+
+```css
+.my-button { position: fixed; right: 20px; bottom: calc(20px + var(--web3d-corner-h, 0px)); }
+```
+
+### Your own figures for the others
+
+`createPresence()` draws every other traveller as a simple figure. If your world has its own characters, show the others in the same style. This is optional:
+
+```js
+createPresence(link, { /* ... */
+  person: ({ id, name, hue, foreign }) => {     // called once for each traveller
+    const object = myCharacter(hue);            // Object3D in metres, feet at the origin, front towards +z
+    return {
+      object,
+      update: ({ walk, phase, pace, sit, wave, lost }, dt) => animate(object, walk, dt),
+      dispose: () => release(object)
+    };
+  }
+});
+```
+
+- `walk` is 0 for standing, 1 for walking, 2 for running. `sit` is `null`, `car`, `bike`, `horse` or `seat`, and `wave` is true while someone waves. `lost` is true while someone's connection is down: draw them fainter if you can. `foreign` is true for people in another version of this place.
+- The SDK keeps the place, the direction, the name and the voice ring. Do not move the object yourself and do not draw the name again.
+- `person` has to answer at once. If your model is still loading, return an empty `Group` and add the model when it is there.
+- You may return only the `Object3D`, or `null` to keep our figure for this person. Without `update` we draw our own figure while someone sits in a vehicle, and also if your code throws an error.
+- Up to 50 people can be in a room. Share geometry and materials between figures and keep them light.
+
+### Without Three.js
+
+Use `overlay.js` instead of `scene.js`. It draws the other travellers, shared vehicles and the portal on a clear layer over your world and needs no engine:
+
+```js
+const { createOverlay } = await import(SDK + 'overlay.js');
+const presence = createOverlay(link, {
+  camera: () => ({ eye: [x, y, z], dir: [dx, dy, dz], fov: 60 }),  // fov from top to bottom, in degrees
+  ground: groundAt,                                                // (x, z, h) => height of the ground
+  hidden: (x, y, z) => false                                       // true if a wall stands in front of this point
+});
+presence.placePortal(x, z, dx, dz, groundAt(x, z, 0));
+presence.update(dt, player);                                       // once per frame
+```
+
+Instead of `eye`, `dir` and `fov`, `camera` may return `{ view, projection }` as column-major 4x4 matrices. The layer cannot see the depth of your world, so without `hidden` people shine through walls.
+
+Or draw everything yourself with `web3d.js` alone:
+
+```js
+link.on('peers', ({ peers }) => {
+  // each peer: { id, name, hue, lat, lon, h, bearing, lost }. Draw a figure at link.local(peer.lat, peer.lon).
+  // Always show the name as text, never as HTML: strangers choose it.
+});
+link.portalSpot(x, z, dx, dz);   // where your portal stands and which way it faces
+link.portal();                   // call this when the player walks through it
+```
+
+Engines that compile to WebAssembly (Unity, Godot, Unreal) call these functions through their JavaScript bridge.
+
+### Vehicles, doors and other things people share
+
+Do this if visitors can drive, ride, sit, or open something in your world. Then everyone sees who sits where, and sees the vehicle move. Cars that are only scenery need nothing here; move them by `link.time()`.
+
+```js
+// 1. Describe it once, after connecting. The id must be the same for everyone.
+const taxi = link.thing('taxi-1', {
+  type: 'car',
+  at: link.spot(x, y, z, dx, dz),              // where it stands at first and which way it faces
+  size: [1.8, 1.5, 4.4],                       // width, height, length in metres
+  speed: 30,                                   // top speed in metres per second
+  seats: [{ drives: true }, {}, {}, {}]        // the first seat steers, the others ride along
+});
+
+// 2. Get in and out with the same key.
+async function getInOrOut() {
+  if (taxi.seat !== null) { await taxi.leave(); /* put the player beside the car */ return; }
+  for (let i = 0; i < taxi.what.seats.length; i++) {
+    const r = await taxi.enter(i);             // { ok } or { ok: false, error }
+    if (r.ok) return;                          // now put the player on the seat
+    if (r.error !== 'taken') return;           // 'too_far': more than 20 metres away. 'offline', 'timeout': try later
+  }
+}
+
+// 3. In every frame.
+if (taxi.driving) taxi.drive(car.x, car.y, car.z, car.dx, car.dz);  // your own physics decide where it goes
+else {
+  const w = taxi.where();                      // null until connected, otherwise { x, y, z, dx, dz, speed, ... }
+  if (w) placeCar(w);                          // for everyone else, also while the car is empty
+}
+if (taxi.seat !== null) { /* keep the player and the camera on the seat */ }
+
+// 4. The server refused a movement: put the car back where it really is.
+taxi.on((t, why) => { if (why === 'held') placeCar(t.where()); });
+```
+
+- **Go by `taxi.seat`, not by your own key.** Check it in every frame: a number means that the player sits there, `null` means on foot. Someone who rides over from a neighbouring world sits in the vehicle without pressing anything in yours.
+- **`leave()` answers with `{ ok }`, like `enter()`.** If `ok` is `false`, for example because the line is down, let the player stay seated and try again. `taxi.seat` can take a moment to become `null`.
+- **`place` while someone sits:** if the new spot is within a few metres of the vehicle, ignore it. Otherwise call `leave()` and move the player there.
+- **Seats** may say where they are: `{ drives: true, at: [0.4, 0.3, 0.2] }`, in metres from the middle of the vehicle at ground height: to the left, up, forward. Without `at` we assume two rows as in a car, so give it for boats, trams and anything unusual.
+- **The area in `web3d.json` must include everywhere the vehicle can go,** also water. The server stops it at the edge of the area.
+- **Wait for `enter()`** before you move anyone. Two people may press the key at the same moment, and only one gets the seat.
+- **Put people down beside their own seat** when they get out. If everyone gets out at the same point, they stand inside each other.
+- **Leave free ground beside the middle of the vehicle,** on at least one side. The test stands there, about one metre from its side, and presses your key. With a long tram, train or boat it must be possible to get in there too, not only at the front.
+- **Always draw the vehicle from `where()`** when you are not the driver. If only the driver's own code moves it, everyone else sees an empty street.
+- **The server knows no walls.** Keeping the car on the road is the job of your world. It checks the seat, the area and the speed.
+- **Keep calling `link.pose()` and `presence.update()` as usual.** While someone sits, the server uses the place of the vehicle.
+- **Doors, lifts and lights** can carry a small state: `await gate.set({ open: true })`, read it from `gate.state` and draw it in `gate.on((t, why) => ...)`. A door is `type: 'door'` without seats, a bench is `type: 'seat'` with `seats: [{}, {}]`. For a lift, let one seat drive it, or compute it from `link.time()`. While someone drives, only the people inside can change the state.
+- **When the driver leaves or walks through the portal,** the vehicle stays where it is. After a lost connection the seat stays reserved for 30 seconds. An empty vehicle returns to its first place after 5 minutes; `home: 60` changes that to 60 seconds, `home: 0` switches it off.
+- **Limits:** 100 things per world and room, 60 seats per thing, 2 KB per description, 1 KB per state.
+
+Top speed by `type`, in metres per second: `bike` 20, `horse` 20, `car` 75, `bus` 40, `truck` 40, `tram` 30, `train` 110, `boat` 35, `plane` 300, `helicopter` 100, `lift` 12, `other` 75. `seat` and `door` do not move.
+
+**People in other worlds at the same place see it too.** When someone drives your taxi, a visitor in another version of this place sees a plain, half-transparent car there. Your model is not loaded anywhere else. The other way round, `createPresence()` decides what appears in your world:
+
+```js
+createPresence(link, { /* ... */
+  visitors: 'all',                             // or 'people': no vehicles, 'own': only vehicles you have a model for, 'none'
+  models: { car: (thing) => myCarModel() }     // optional: your own look, front towards +z, in metres
+});
+```
+
+Then add `can` and `keys` to `connect` in `web3d.json` (step 5): what visitors can do, and with which keys. The test gets in, drives and gets out:
+
+```
+"connect": { "can": ["walk", "drive"], "keys": { "enter": "KeyF", "forward": "KeyW" } }
+```
+
+### VR headsets (beta)
+
+This part is in beta until we have tested it in real headsets. Do this if the world uses Three.js with a `WebGLRenderer` and runs smoothly. `vr.js` brings everything a visitor needs in a headset: the button "Enter VR", walking, hands and controllers, the names of the others, the portal, and a menu inside the scene. Without a headset nothing changes, and on phones the button stays hidden.
+
+```js
+const { createVR } = await import(/* @vite-ignore */ /* webpackIgnore: true */ SDK + 'vr.js');
+const vr = createVR(link, {
+  THREE, renderer, scene, camera, presence,
+  ground: groundAt,                                    // (x, z, h) => height of the ground
+  me: () => ({ x: player.x, y: player.y, z: player.z, dx: player.dx, dz: player.dz }),
+  move: (x, y, z, dx, dz) => player.moveTo(x, z, dx, dz),  // take over the new place at once
+  can: (x, z) => !insideWall(x, z),                    // may a person stand here? Leave it out if there are no walls
+  use: getInOrOut                                      // the A button: get in or out, open a door. Optional
+});
+
+renderer.setAnimationLoop(() => {                      // not requestAnimationFrame: it stands still in a headset
+  vr.update(dt);                                       // first, in every frame, also outside VR
+  if (!vr.on) { walkByKeyboard(dt); moveCamera(); }
+  link.pose(player.x, player.y, player.z, player.dx, player.dz);
+  presence.update(dt, player);
+  renderer.render(scene, camera);
+});
+```
+
+Then set `"vr": true` under `connect` in `web3d.json` (step 5). Without it the browser refuses VR inside our page.
+
+- **While `vr.on` is true,** the headset owns the camera. Do not move or turn it, do not call `renderer.setSize()`, and draw with `renderer.render()` instead of post-processing. After VR a `resize` event arrives, so your normal handler puts the size right.
+- **Your own walking pauses in VR.** The SDK moves the person and calls `move()`. If your world pushes someone out of a wall or onto a lift, change the player as usual: the headset follows.
+- **Vehicles:** the driver steers with `vr.input.go` (forward 1, back -1) and `vr.input.steer` (left 1, right -1). Use them in place of your keys while `vr.on`. Passengers need nothing.
+- **Anything on the page is invisible in a headset:** buttons, texts and menus made of HTML. Put what people must read or press into the scene.
+- **How people move:** point and pull the trigger, or pinch, to jump up to 10 metres. The left stick walks, the right stick turns by 30 degrees. Do not add your own camera shake or automatic turns, they make people sick.
+- **Speed matters more than detail.** A headset draws two pictures at least 72 times a second. In VR switch off shadows that move, use few lights, merge meshes that share a material, and lower `sharp` (1 is normal, 0.8 is faster) before you leave out anything visible.
+- **The next world:** a VR session cannot walk through a portal. It ends there, and the next world offers a large button "Continue in VR".
+
+What we have tried so far: an emulated Quest 3. We have not tested a real headset yet, and Apple Vision Pro not at all. The automatic test does not enter VR. Tell the creator so, and ask them to try it if they own a headset. If the world does not run smoothly, or if it uses another engine or a WebGPU renderer, leave VR out and keep `"vr": false`.
+
+If the world already has its own WebXR button, you may keep that instead and set `"vr": true`. Our menu and the names of the others are then missing in the headset.
+
+### Time of day and seasons
+
+**You decide whether visitors may turn the clock.** If you do nothing, everyone sees the world as you built it, and nobody can change it. That is right for most worlds. If the world can show other times of day or seasons, ask the creator which of these they want, separately for `time` and `month`, and write it as `moment` in `web3d.json`:
+
+| Value | What visitors see |
+|---|---|
+| nothing | Everyone sees the same, as you built it. Nobody can turn it. |
+| `"18:30"` or `6` | The same. It only tells us the time or month your world shows. |
+| `"live"` | The real local time at this place. Your world works it out itself, we do not send it. |
+| `"shared"` | Visitors can turn it, and it turns for everyone in the room |
+| `"any"` | Visitors can turn it, each for themselves. Two people side by side may then see day and night. |
+
+Prefer `"shared"` over `"any"`, because people who meet should see the same. With either of them, listen and change light, sky and season:
+
+```js
+link.on('moment', ({ hour, month }) => {   // hour 0 to 24, month 1 to 12, null: as you built it
+  setSun(hour); setSeason(month);
+});
+```
+
+The event arrives up to 60 times a second while someone turns the ring. Store the values and let the sky follow smoothly in your render loop. Do not rebuild anything heavy there, such as shadows, textures or snow.
+
+This changes only the look. `link.time()` stays the clock for trams, games and everything else that has to agree.
+
+### Optional
+
+```js
+link.pass;                                    // { name, hue, lang, balance, energy, ... }
+await link.credit('treasure-1', 5, 'Found the treasure');  // key: unique per occasion, never pays twice
+await link.spend('ticket-7', 2, 'Tram ticket');
+link.time();                                  // the same second for everyone in the room, null until connected
+link.random('birds', 3);                      // the same random number for everyone
+const gate = link.shared('gate', false);      // a value everyone sees
+gate.on(show); gate.update((open) => !open);
+link.progress('Loading the houses', 0.4);     // shown while the visitor waits, 0 to 1
+link.fail('Needs WebGPU');                    // the world cannot run on this device
+```
+
+Compute moving things such as trams, traffic lights and the weather from `link.time()`. Then everyone sees them in the same place.
+
+**Shared values** (`link.shared`) suit switches and scores, not positions that change many times a second. For those, see "Vehicles".
+
+- One value holds up to 1 KB of JSON, one world up to 200 names per room. A name has up to 64 letters, digits, `_`, `.`, `:` or `-`.
+- Everyone in the room may change every value. Use `update()` when the new value depends on the old one, so that nobody's change gets lost. With `link.shared(name, start, { mine: true })` only the person who set the value can change it, and it disappears when they leave.
+- A room holds up to 50 people. When more come, a further room opens with its own values. One minute after the last person has left, the values are gone.
+- For a value that has to last, such as a high score or an opened gate, use `link.shared('score', 0, { keep: true })`. It is the same in every room of your world and stays up to a year after its last change. One world can keep 64 names with 1 KB each. Each visitor can change kept values four times a second at most, otherwise `set()` and `update()` return `slow_down`. Every visitor can change them, and `mine` does not work together with `keep`. Do not store personal data there.
+
+**Money.** A world can give one visitor up to 10 coins at once and 60 a day. Anything beyond that is refused. `spend()` fails with `not_enough` if the visitor cannot pay: hand over the thing only when `ok` is `true`.
+
+**When the connection drops,** the world keeps running and the visitor can walk on. `credit()`, `spend()` and `set()` then return `{ ok: false, error: 'offline' }` or `'timeout'`, so never wait for them in the render loop. Repeat a failed `credit()` or `spend()` with the same `key`: it is never booked twice. After reconnecting, shared values arrive again through `on()`. `link.on('offline', fn)` tells you when the line is gone, on a silent network after about 7 seconds, and `link.on('online', fn)` when it is back.
+
+**When someone else loses the connection,** the figure turns half transparent after about 4 seconds and the name shows a sign. `createPresence()` and `createOverlay()` do this for you. On foot the person disappears after about 16 seconds. In a vehicle the seat stays reserved for 30 seconds. If you draw people yourself, use `peer.lost`; with your own figures, `update` receives `lost`. Do not remove the person yourself: they are often back at once.
+
+**Voice** runs in our page around your world. You build nothing for it and do not need the microphone.
+
+**If the world has its own multiplayer,** keep it on your own address and switch it off inside Web3D.World. Otherwise every visitor appears twice.
+
+## 3. Allow our page to show the world
+
+- Do not send `X-Frame-Options`. If you send a Content-Security-Policy with `frame-ancestors`, add `https://web3d.world`.
+- If you send `script-src`, add `https://web3d.world`.
+- The address must show the world without a login or a bot check, and it must not redirect.
+
+## 4. Ask the creator
+
+Ask these questions, all at once, and wait for the answers. If you work without a creator who can answer, leave out `creator` and `consent`, finish the rest and list the questions in your report:
+
+1. Which name and which link should appear as the creator?
+2. From which age is the world suitable: 0, 6, 12 or 16?
+3. Does it show today or another time? If another time: is it documented, reconstructed or imagined?
+4. Have you read the terms on https://web3d.world/creators.html#terms, and do you agree?
+
+Write the consent only after a clear yes to question 4.
+
+## 5. Add web3d.json
+
+Put this file next to the page. For `https://example.com/lisbon/` that is `https://example.com/lisbon/web3d.json`. It proves that the site is yours, and it holds everything we show.
+
+```json
+{
+  "web3d": 1,
+  "url": "https://example.com/lisbon/",
+  "name": "Lisbon at dusk",
+  "about": { "en": "Climb the hills of Alfama and ride tram 28.", "de": "Steig auf die Hügel der Alfama und fahr mit dem Tram 28." },
+  "place": { "name": "Lisboa", "country": "PT", "lat": 38.7118, "lon": -9.1300, "timezone": "Europe/Lisbon" },
+  "creator": { "name": "Name of the creator", "url": "https://example.com" },
+  "age": 6,
+  "style": ["low-poly"],
+  "era": "today",
+  "license": { "code": "MIT", "data": "OpenStreetMap contributors, ODbL" },
+  "consent": { "by": "Name of the creator", "date": "2026-12-30", "terms": 1 },
+  "connect": {
+    "map": { "lat": 38.7118, "lon": -9.1300, "x": 0, "z": 0, "unit": 1, "north": 0 },
+    "area": {
+      "type": "Polygon",
+      "coordinates": [[[-9.1360, 38.7150], [-9.1262, 38.7160], [-9.1240, 38.7095], [-9.1330, 38.7082], [-9.1360, 38.7150]]]
+    },
+    "check": [
+      { "name": "Castelo de São Jorge", "lat": 38.7139, "lon": -9.1335, "x": -304.4, "z": -233.1 }
+    ],
+    "arrivals": [
+      { "id": "square", "name": "Largo das Portas do Sol", "lat": 38.7118, "lon": -9.1300, "bearing": 90 }
+    ],
+    "places": [
+      { "id": "viewpoint", "name": "Viewpoint", "lat": 38.7120, "lon": -9.1297, "radius": 15 }
+    ],
+    "needs": ["webgl2"],
+    "vr": false
+  }
+}
+```
+
+**Required:** `web3d`, `url`, `name`, `about`, `place`, `creator`, `age`, `style`, `consent`, and in `connect`: `map`, `area`, `check` and `arrivals`. Everything else is optional.
+
+| Field | Meaning |
+|---|---|
+| `name`, `about` | Up to 80 and 400 characters. `about` may also be a single English text. German (`de`) and Kurdish (`ku`) are optional and shown to visitors who chose that language. |
+| `place` | The real place: its own name, two-letter country code, coordinates, time zone |
+| `age` | The youngest age: 0, 6, 12 or 16. Worlds for adults only are not listed. |
+| `style` | One to three, the most important first: `realistic`, `stylized`, `low-poly`, `pixel-art`, `voxel`, `hand-drawn`, `cyberpunk`, `other` |
+| `era` | `"today"`, or years such as `{ "from": 1902, "to": 1905, "certainty": "reconstructed" }`. `certainty` is `documented`, `reconstructed` or `imagined`. Years before our era are negative. |
+| `moment` | Optional: `{ "time": "shared", "month": 6 }`. For each a fixed value, `"live"`, `"shared"` or `"any"`, see "Time of day and seasons". Without it everyone sees the same and nobody can change it. |
+| `look` | Optional: how our ring menu looks over your world, and our menu in a headset. Without it, the look follows the first `style`. Example: `{ "material": "paper", "shape": "round", "font": "hand", "colors": ["#ffd27a", "#ff7ac8"] }`. Every part may be left out. `material`: `glass`, `metal`, `paper`, `pixel`, `neon`, `clay`, `facet`. `shape`: `liquid`, `round`, `angular`. `font`: `sans`, `serif`, `mono`, `rounded`, `hand`. `colors`: one or two in the form `#rrggbb`; we lighten colours that are too dark to read on. Pick what fits the world and tell the creator what you chose. |
+| `license` | Optional. If you give it, both parts are needed: `code`, the licence of the code, and `data`, the source and licence of the map data and models. If all of it is the creator's own work, write that in `data`. |
+| `connect.map` | One point on Earth (`lat`, `lon`) and where it lies in your scene (`x`, `z`). `unit`: metres per unit. `north`: where north is, 0 means -z, 90 means +x, 180 means +z. `mirrored: true` only if east and west are swapped. |
+| `connect.area` | The outline of what you built, as a GeoJSON `Polygon` or `MultiPolygon` in WGS84. **Longitude comes first.** Repeat the first corner at the end. Up to 500 points, a few dozen are usually enough. Parts you did not build may be holes or simply lie outside. No point may be more than 25 km from the map point. |
+| `connect.check` | Required together with `area`. One to three known points: real coordinates from a map (`lat`, `lon`) and where the same point lies in your scene (`x`, `z`). At least one should be 100 m or more from the map point. We compare them: more than 20 m off, or 2 % of the distance, does not pass. |
+| `connect.arrivals` | 1 to 12 spots inside the area where travellers arrive. `bearing`: where they look, 0 north, 90 east. The first is the default. |
+| `connect.places` | Up to 20 spots inside the area that give a stamp in the passport, `radius` 3 to 300 metres |
+| `connect.can` | Optional: what visitors can do themselves, out of `walk`, `drive`, `ride`, `fly`. Without it: `["walk"]`. `drive` needs a shared vehicle with a driver's seat, `ride` a shared thing with a seat. |
+| `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
+| `connect.needs` | `["webgpu"]` only if the world does not run without it |
+| `connect.vr` | `true` if visitors can enter VR, see "VR headsets (beta)". Without it the browser refuses VR inside our page. |
+| `connect.radius` | Old form instead of `area`: a circle around the map point, 50 to 25000 metres. Use `area`. |
+| `assets` | Reserved for sharing models later. Leave it out. |
+| `listed` | `false` takes the world off the globe without deleting the file |
+
+Several worlds may cover the same place, in another style or another time. Nobody owns a place. Travellers can switch on the spot between worlds that both cover it, so an honest outline brings you visitors: where you have built nothing, nobody lands in your world.
+
+## 6. Test until it passes
+
+Try the world on its own address first: it must behave exactly as before. Then publish it the way this project is usually published (ask the creator first) and run our check. If you cannot publish it yourself, tell the creator exactly which files to upload and wait. The check opens the world in a real browser without a graphics card and publishes nothing:
+
+```sh
+curl -s https://web3d.world/api/listings -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/lisbon/","only":"check"}'
+# {"ok":true,"id":"..."}
+
+curl -s https://web3d.world/api/listings/THE_ID
+```
+
+Ask every 5 seconds while `state` is `queued` or `running`. This usually takes one to four minutes. Then:
+
+- `passed`: done.
+- `failed`: every entry in `problems` says `where` it is, what is wrong (`say`) and how to `fix` it. Correct it, publish it again, check again.
+- `hints` do not stop the world. Fix them if it is easy.
+
+If the first answer has no `id`, it already contains the `problems`. At most 40 checks per hour are possible, so fix everything in the list before you check again.
+
+If `connect.can` contains `drive`, the test also stands next to the first vehicle, presses your key, drives a few metres and gets out again.
+
+The test cannot judge how it feels, and it cannot see whether a car also moves for the people who are not driving. Ask the creator to walk around and through the portal once themselves.
+
+## 7. Hand over
+
+Tell the creator which area you entered and how you worked it out. The page shows it as a drawing when they submit, and they can correct the corners there and hand the new outline back to you.
+
+Then tell the creator: "Your world passes the check. Open https://web3d.world/creators.html#submit, enter the address, confirm that you tested it, and submit it." A person at Web3D.World then takes a short look, and the world appears on the globe. The status is shown on the same page.
+
+Also tell them in two or three sentences what you added, in which files, and what you could not test.
+
+## Later
+
+- **Changes to the code or the graphics** need no new submission. We test each world again about once a week. If it looks very different or its texts change, a person looks again, and the approved description stays up until then.
+- **Changes to web3d.json** are picked up by themselves. To speed that up, submit the address again.
+- **Leaving:** delete `web3d.json` or set `"listed": false`. The world disappears within about 15 minutes.
+- **SDK versions:** `/sdk/v1/` stays compatible. A version that would break worlds gets a new number.

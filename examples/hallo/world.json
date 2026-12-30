@@ -1,0 +1,13 @@
+{
+  "id": "hallo", "name": "Hello World", "place": { "local": "Reykjavík", "de": "Reykjavík", "en": "Reykjavík", "country": { "de": "Island", "en": "Iceland" } },
+  "timezone": "Atlantic/Reykjavik", "creator": { "name": "Web3D.World (example)", "url": "https://web3d.world" }, "license": { "code": "Apache-2.0", "data": "none" },
+  "about": { "de": "Das kleinste Beispiel: ein Platz, ein Tram nach gemeinsamer Uhr und eine Lampe, die allen gehört.", "en": "The smallest example: a square, a tram on the shared clock and a lamp that belongs to everyone." },
+  "style": ["low-poly"], "era": "today", "moment": { "time": "shared", "month": "shared" },
+  "level": 2, "needs": ["webgl2"], "vr": true, "age": 6,
+  "frame": { "lat0": 64.1475, "lon0": -21.9345, "kx": 48640, "ky": 111510, "ax": [1, 0], "az": [0, -1], "ox": 0, "oz": 0 },
+  "bounds": { "south": 64.1, "west": -22.05, "north": 64.2, "east": -21.8 },
+  "arrivals": [{ "id": "platz", "name": "Square", "lat": 64.1475, "lon": -21.9345, "bearing": 0 }],
+  "places": [{ "id": "lampe", "name": "The lamp", "lat": 64.14762, "lon": -21.9345, "radius": 6 }],
+  "games": [{"id": "race", "rule": "race", "line": [[-21.9345, 64.147052], [-21.933883, 64.147043], [-21.933308, 64.147105], [-21.933061, 64.147321], [-21.933349, 64.147518], [-21.933143, 64.147733], [-21.933472, 64.147948], [-21.934089, 64.147993], [-21.934664, 64.147904], [-21.93524, 64.147984], [-21.935775, 64.147859], [-21.935672, 64.14759], [-21.935939, 64.147357], [-21.935569, 64.147087], [-21.935035, 64.147034]], "width": 9, "laps": 2}],
+  "host": { "port": 4, "dir": "examples/hallo", "adapter": false, "mounts": { "/_three/": "node_modules/three/" }, "rewrite": {} }
+}

@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 Zaniyar Jahany
+// Who and what to show around here, smoothed for every frame. scene.js draws it with the world's Three.js, overlay.js without any engine.
+// People from other versions of this place come along, and so does what they drive. They are pictures only: nothing can bump into them,
+// nothing is loaded from the other world, and the world decides with "visitors" how much of it appears.
+import { covers } from './area.js';
+import { dirOf } from './geo.js';
+import { seatAt, sizeOf } from './models.js';
+
+/** all: people and neutral vehicles · people: people, with a small sign when they drive · own: only vehicles you give a model for · none: nobody from other worlds */
+export const VISITORS = ['all', 'people', 'own', 'none'];
+const PEOPLE = 40,
+  RIDES = 12,
+  NEAR = 1500,
+  FADE = 0.45,
+  DOTS = 3,
+  FOLLOW = 180;
+const turn = (a, b, k) => a + (((((b - a) % 360) + 540) % 360) - 180) * k,
+  mix = (a, b, k) => a + (b - a) * k;
+const calm = globalThis.matchMedia?.('(prefers-reduced-motion:reduce)');
+export const ICON = {
+  off: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20',
+  car: 'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6M9 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0M19 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0'
+}; // Lucide "car" and "wifi-off", ISC licence
+
+export class Cast {
+  constructor(link, { ground, visitors = 'all', models = {} }) {
+    if (!VISITORS.includes(visitors)) throw new Error(`visitors must be one of ${VISITORS.join(', ')}`);
+    Object.assign(this, {
+      link,
+      ground,
+      visitors,
+      models,
+      S: 1 / (link.frame.unit ?? 1),
+      people: new Map(),
+      rides: new Map(),
+      portal: null,
+      gate: null
+    });
+    link.ground = ground;
+    this.tags = document.createElement('div');
+    this.tags.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:40';
+    document.body.append(this.tags);
+    this.hooks = [
+      ['peers', (m) => this.sync(m.peers)],
+      [
+        'offer',
+        (m) => {
+          this.offer = m.id ? m : null;
+        }
+      ],
+      [
+        'offline',
+        () => {
+          this.quiet = setTimeout(() => this.sync([]), 4000);
+        }
+      ],
+      ['online', () => clearTimeout(this.quiet)],
+      [
+        'wave',
+        (m) => {
+          const q = this.people.get(m.id);
+          if (q) q.wave = performance.now() + 2600;
+        }
+      ],
+      [
+        'talk',
+        (m) => {
+          const on = new Set(m.ids);
+          for (const [id, q] of this.people) {
+            q.talks = on.has(id);
+            q.tag.style.boxShadow = on.has(id) ? '0 0 0 2px #8ff3e4, 0 0 16px #8ff3e4' : 'none';
+          }
+        }
+      ]
+    ];
+    // Tapping a car next door that has a free seat asks to ride along. It only listens, so your own controls keep every event.
+    this.tap = (e) => {
+      const r =
+        this.offer &&
+        [...this.rides.values()].find((r) => r.thing.world === this.offer.world && r.thing.id === this.offer.id);
+      if (
+        r?.at &&
+        Math.hypot(e.clientX - r.at[0] * innerWidth, e.clientY - r.at[1] * innerHeight) <
+          Math.max(48, (innerHeight * 1.6) / Math.max(1, r.far))
+      )
+        link.port.postMessage({ type: 'ride', world: this.offer.world, id: this.offer.id });
+    };
+    addEventListener('click', this.tap);
+    for (const [n, f] of this.hooks) link.on(n, f);
+    this.gates = link.cfg.games?.find((g) => g.id === 'race')?.gates ?? [];
+    this.unrace = link.game('race').on((s) => {
+      const me = s?.racers.find((r) => r.id === link.room?.you),
+        n = !me || me.out || me.time !== null ? null : s.phase === 'count' ? 0 : s.phase === 'run' ? me.gate + 1 : null;
+      if (n === this.gateNo) return;
+      this.gateNo = n;
+      this.gate?.tag.remove();
+      this.gate = null;
+      const c = this.gates[n];
+      if (!c) return;
+      const [x, z] = link.local(c.lat, c.lon);
+      this.gate = {
+        x,
+        z,
+        y: ground(x, z, 0),
+        radius: c.radius,
+        tag: this.tag(c.name, 'padding:3px 11px;background:rgba(93,255,192,.92);color:#04251a')
+      };
+    });
+  }
+  tag(text, css = 'padding:2px 9px;background:rgba(8,14,28,.72);color:#fff') {
+    const t = document.createElement('span');
+    t.textContent = text;
+    /* a stranger's name: always as text, never as HTML */ t.style.cssText = `position:absolute;left:0;top:0;border-radius:99px;font:600 12px/1.5 system-ui;white-space:nowrap;display:none;${css}`;
+    this.tags.append(t);
+    return t;
+  }
+  /** Puts a tag at a point of the screen, 0 to 1 from the top left, or hides it. */
+  put(tag, u, v) {
+    if (u === null) {
+      tag.style.display = 'none';
+      return;
+    }
+    tag.style.display = 'block';
+    tag.style.transform = `translate(${(u * innerWidth).toFixed(1)}px, ${(v * innerHeight).toFixed(1)}px) translate(-50%, -100%)`;
+  }
+  /** Someone you met has left the area of your world: figure and car fade, a dot at the edge of the screen says where they went. For three minutes, three people at most.
+   *  aim(x, y, z) gives clip coordinates [x, y, w]; w is negative behind the camera. */
+  dots(aim, me) {
+    const now = performance.now(),
+      S = this.S,
+      gone = [...this.people.values()]
+        .filter((q) => q.left && q.out > 0.5 && now - q.left < FOLLOW * 1000)
+        .map((q) => [Math.hypot(q.x - me.x, q.z - me.z) / S, q])
+        .sort((a, b) => a[0] - b[0])
+        .slice(0, DOTS),
+      show = new Set(gone.map((x) => x[1]));
+    for (const q of this.people.values())
+      if (q.dot && !show.has(q)) {
+        q.dot.remove();
+        q.dot = null;
+      }
+    for (const [d, q] of gone) {
+      if (!q.dot) {
+        const e = (q.dot = document.createElement('span')),
+          b = document.createElement('i'),
+          t = document.createElement('span');
+        e.style.cssText =
+          'position:absolute;left:0;top:0;display:flex;align-items:center;gap:7px;font:600 12px/1.5 system-ui;white-space:nowrap;color:#fff;text-shadow:0 0 6px #000,0 1px 2px #000;opacity:0;transition:opacity .6s';
+        b.style.cssText = `width:10px;height:10px;border-radius:50%;background:hsl(${q.hue % 360} 85% 70%);box-shadow:0 0 0 3px hsl(${q.hue % 360} 85% 70% / .28),0 0 14px hsl(${q.hue % 360} 85% 70%)`;
+        e.append(b, t);
+        this.tags.append(e);
+        requestAnimationFrame(() => {
+          e.style.opacity = 1;
+        });
+      }
+      const [x, y, w] = aim(q.x, q.y + 1.5 * S, q.z),
+        front = w > 0,
+        u = front ? x / w : Math.sign(x || 1) * 9,
+        right = u > 0,
+        text = `${q.name} · ${d < 1000 ? Math.round(d / 10) * 10 + ' m' : (d / 1000).toFixed(1) + ' km'}`,
+        e = q.dot;
+      if (e.lastChild.textContent !== text) e.lastChild.textContent = text;
+      const px = Math.max(20, Math.min(innerWidth - 20, ((u + 1) / 2) * innerWidth)),
+        py = Math.max(
+          this.link.top + 24,
+          Math.min(innerHeight * 0.72, front ? ((1 - y / w) / 2) * innerHeight : innerHeight / 2)
+        );
+      e.style.flexDirection = right ? 'row-reverse' : 'row';
+      e.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(${right ? 'calc(-100% + 5px)' : '-5px'}, -50%)`; // the dot itself marks the direction, the name hangs on the inner side
+    }
+  }
+  /** Where a vehicle from next door is on the screen, for tapping it. */
+  mark(r, u, v) {
+    r.at = u === null ? null : [u, v];
+  }
+  /** A small sign behind the name: car, or connection lost. */
+  sign(q, icon, on) {
+    q.signs ??= {};
+    if (!!q.signs[icon] === on) return;
+    if (!on) {
+      q.signs[icon].remove();
+      q.signs[icon] = null;
+      return;
+    }
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'),
+      p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    for (const [k, v] of Object.entries({
+      viewBox: '0 0 24 24',
+      width: 15,
+      height: 15,
+      fill: 'none',
+      stroke: 'currentColor',
+      'stroke-width': 1.6,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round'
+    }))
+      s.setAttribute(k, v);
+    s.style.cssText = 'margin-left:6px;vertical-align:-3px';
+    p.setAttribute('d', ICON[icon]);
+    s.append(p);
+    q.tag.append(s);
+    q.signs[icon] = s;
+  }
+
+  sync(peers) {
+    const { link, S } = this,
+      seen = new Set();
+    for (const p of peers) {
+      const foreign = p.world !== link.cfg.id;
+      if ((foreign && this.visitors === 'none') || seen.size >= PEOPLE) continue;
+      seen.add(p.id);
+      let q = this.people.get(p.id);
+      const [tx, tz] = link.local(p.lat, p.lon);
+      if (!q)
+        this.people.set(
+          p.id,
+          (q = {
+            id: p.id,
+            x: tx,
+            z: tz,
+            y: null,
+            bearing: p.bearing,
+            phase: 0,
+            walk: 0,
+            pace: 0,
+            wave: 0,
+            tag: this.tag(p.name),
+            name: p.name
+          })
+        );
+      // From another world we know the height above its ground, not the absolute height.
+      Object.assign(q, {
+        hue: p.hue,
+        lost: !!p.lost,
+        mode: p.mode,
+        foreign,
+        tx,
+        tz,
+        ty: foreign ? this.ground(tx, tz, p.h * S) : p.h * S,
+        turn: p.bearing
+      });
+      const away = foreign && !!link.cfg.bounds && !covers(link.cfg, p.lat, p.lon);
+      if (!away) {
+        q.met = true;
+        q.left = 0;
+      } else if (!q.left && q.met) q.left = performance.now();
+      q.away = away;
+      q.out ??= away ? 1 : 0;
+      q.y ??= q.ty;
+      if (q.name !== p.name) {
+        q.signs = null;
+        q.tag.textContent = q.name = p.name;
+      }
+    }
+    for (const [id, q] of this.people)
+      if (!seen.has(id)) {
+        q.tag.remove();
+        q.dot?.remove();
+        this.people.delete(id);
+      }
+  }
+  placePortal(x, z, dx, dz, y) {
+    this.portal?.tag.remove();
+    this.portal = {
+      x,
+      z,
+      y,
+      nx: dx,
+      nz: dz,
+      side: null,
+      armed: false,
+      tag: this.tag('Portal', 'padding:3px 11px;background:rgba(143,243,228,.94);color:#02211f')
+    };
+    this.link.portalSpot(x, z, dx, dz);
+  }
+
+  /** Once per frame, before drawing. me: { x, y, z } */
+  step(dt, me) {
+    const { link, S } = this,
+      now = performance.now(),
+      k = 1 - Math.exp(-dt * 7),
+      at = (t) => {
+        const w = t.where(now);
+        return w && link.lead ? link.lead(t, w) : w;
+      }; // lead: race.js shows racers where they are by now
+    // What people drive in other versions of this place. A few at most, the nearest ones.
+    const show = new Map();
+    if (this.visitors === 'all' || this.visitors === 'own')
+      for (const t of link.movers()) {
+        if (!t.foreign || !t.what || !t.by.some(Boolean) || (this.visitors === 'own' && !this.models[t.what.type]))
+          continue;
+        const w = at(t),
+          d = w && Math.hypot(w.x - me.x, w.z - me.z);
+        if (w && d < NEAR * S) show.set(t, { w, d });
+      }
+    for (const [t] of [...show].sort((a, b) => a[1].d - b[1].d).slice(RIDES)) show.delete(t);
+    for (const [t, { w, d }] of show) {
+      let r = this.rides.get(t);
+      if (!r) this.rides.set(t, (r = { thing: t, what: t.what, alpha: 0, y: null }));
+      const [L, S2] = [sizeOf(t.what)[2] * 0.35 * S, S],
+        gy = this.ground(w.x, w.z, r.y ?? me.y),
+        to = gy + w.up * S2;
+      r.y = r.y === null || Math.abs(to - r.y) > 8 * S ? to : mix(r.y, to, 1 - Math.exp(-dt * 12));
+      // On the ground it follows the slope of this world, not of the one it comes from.
+      const pitch =
+        Math.abs(w.up) < 0.5
+          ? Math.max(
+              -35,
+              Math.min(
+                35,
+                (Math.atan2(
+                  this.ground(w.x + w.dx * L, w.z + w.dz * L, r.y) - this.ground(w.x - w.dx * L, w.z - w.dz * L, r.y),
+                  2 * L
+                ) *
+                  180) /
+                  Math.PI
+              )
+            )
+          : w.pitch;
+      Object.assign(r, {
+        what: t.what,
+        x: w.x,
+        z: w.z,
+        dx: w.dx,
+        dz: w.dz,
+        speed: w.speed,
+        pitch: mix(r.pitch ?? pitch, pitch, 1 - Math.exp(-dt * 8)),
+        roll: w.roll,
+        hue: link.tint?.(t.by.find(Boolean)) ?? this.people.get(t.by.find(Boolean))?.hue ?? 170,
+        far: d / S,
+        alpha: Math.min(1, r.alpha + dt / FADE) * Math.min(1, (NEAR - d / S) / 250)
+      });
+      r.veil = this.people.get(t.by.find(Boolean))?.show ?? 1;
+    }
+    for (const [t, r] of this.rides) if (!show.has(t) && (r.alpha -= dt / FADE) <= 0) this.rides.delete(t);
+    for (const q of this.people.values()) {
+      q.out = Math.max(0, Math.min(1, q.out + (q.away ? dt : -dt) / 0.8));
+      // Connection lost: half transparent and slowly pulsing until they are back. show is how solid someone is drawn, 0 to 1.
+      q.gone = Math.max(0, Math.min(1, (q.gone ?? 0) + (q.lost ? dt : -dt) / 0.35));
+      q.show = (1 - q.out) * (1 - q.gone * (0.62 + (calm?.matches ? 0 : 0.2 * Math.sin(now / 260))));
+      if (q.lostWas !== q.lost) {
+        q.lostWas = q.lost;
+        q.tag.style.opacity = q.lost ? 0.75 : 1;
+      }
+      this.sign(q, 'off', q.lost);
+    }
+    const seats = new Map();
+    for (const t of link.movers())
+      t.by.forEach((id, i) => {
+        if (id) seats.set(id, [t, i]);
+      });
+    for (const q of this.people.values()) {
+      const [t, i] = seats.get(q.id) ?? [],
+        r = t && this.rides.get(t),
+        w = !t ? null : r ? r : t.foreign ? null : at(t);
+      q.sit = null;
+      this.sign(q, 'car', !!t?.foreign && !r);
+      if (w) {
+        const [a, b, c] = seatAt(t.what, i);
+        q.sit = ['bike', 'horse', 'seat'].includes(t.what.type) ? t.what.type : 'car';
+        q.x = w.x + (w.dx * c + w.dz * a) * S;
+        q.z = w.z + (w.dz * c - w.dx * a) * S;
+        q.y = w.y + (b - 0.06) * S;
+        q.dx = w.dx;
+        q.dz = w.dz;
+        q.bearing = q.turn;
+        q.pace = 0;
+        q.phase += dt * Math.min(9, w.speed * 1.6);
+        continue;
+      }
+      if (Math.hypot(q.tx - q.x, q.tz - q.z) > 80 * S) {
+        q.x = q.tx;
+        q.z = q.tz;
+        q.y = q.ty;
+      }
+      const ox = q.x,
+        oz = q.z;
+      q.x += (q.tx - q.x) * k;
+      q.z += (q.tz - q.z) * k;
+      q.y += (q.ty - q.y) * k;
+      q.bearing = turn(q.bearing, q.turn, k);
+      [q.dx, q.dz] = dirOf(link.frame, q.bearing);
+      const v = dt > 0 ? Math.hypot(q.x - ox, q.z - oz) / S / dt : 0;
+      q.pace = mix(q.pace, v, 1 - Math.exp(-dt * 6));
+      q.walk =
+        q.mode === 'walk' || q.mode === 'stand' || !q.mode
+          ? q.pace < 0.12
+            ? 0
+            : q.pace < 2.4
+              ? Math.min(1, q.pace / 1.1)
+              : 1 + Math.min(1, (q.pace - 2.4) / 3)
+          : 0;
+      const back = (q.x - ox) * q.dx + (q.z - oz) * q.dz < 0;
+      q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / (0.9 + 0.5 * Math.min(4, q.pace))) * dt;
+    }
+    const p = this.portal;
+    if (p) {
+      const dx = me.x - p.x,
+        dz = me.z - p.z,
+        d = Math.hypot(dx, dz),
+        side = Math.sign(dx * p.nx + dz * p.nz);
+      if (d > 4 * S) p.armed = true;
+      /* through the ring means: close to the centre and now on the other side */ if (
+        p.armed &&
+        p.side &&
+        side !== p.side &&
+        d < 2.6 * S
+      ) {
+        p.armed = false;
+        link.portal();
+      }
+      p.side = side || p.side;
+    }
+    return now;
+  }
+  dispose() {
+    removeEventListener('click', this.tap);
+    clearTimeout(this.quiet);
+    for (const [n, f] of this.hooks) this.link.off(n, f);
+    this.unrace();
+    this.tags.remove();
+    this.people.clear();
+    this.rides.clear();
+    this.link.ground = null;
+  }
+}

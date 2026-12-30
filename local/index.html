@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Local test page</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header>
+  <label>World <select id="world"></select></label>
+  <button id="switch" type="button">Switch on the spot</button>
+  <label>Time <select id="hour"><option value="">as built</option><option>6</option><option>12</option><option>18</option><option>22</option></select></label>
+  <button id="ride" type="button" hidden></button>
+  <label>Name <input id="name" maxlength="24" autocomplete="off"></label>
+  <span id="purse"></span>
+  <a href="/" target="_blank" rel="noopener" id="second">Open a second traveller</a>
+  <span id="state" role="status">Connecting</span>
+</header>
+<main id="stage"></main>
+<aside>
+  <h2>What the world told us</h2>
+  <ul id="done">
+    <li data-of="hello">connected to the travel page</li>
+    <li data-of="ready">said it is ready</li>
+    <li data-of="pose">reports where the traveller stands</li>
+    <li data-of="peers">listens for other travellers</li>
+    <li data-of="spot">said where its portal is</li>
+    <li data-of="portal">the traveller walked through the portal</li>
+  </ul>
+  <pre id="log" aria-label="Messages"></pre>
+</aside>
+<script type="module" src="/shell.js"></script>
+</body>
+</html>

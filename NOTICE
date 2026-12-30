@@ -1,0 +1,17 @@
+Web3D.World: SDK, world format and room server
+Copyright 2026 Zaniyar Jahany
+Initiator and concept author: Zaniyar Jahany, https://web3d.world
+
+Licensed under the Apache License, Version 2.0, see LICENSE.
+
+Included from others
+  Lucide, icons "car" and "wifi-off" in sdk/cast.js
+                                       ISC License, https://lucide.dev, full text in licenses/lucide.txt
+
+Installed by npm, not included here
+  ws                                   MIT, https://github.com/websockets/ws
+  three.js (examples only)             MIT, https://threejs.org
+  playwright-core (browser test only)  Apache License 2.0, https://playwright.dev
+
+Optional service, not included
+  LiveKit Server (voice)               Apache License 2.0, https://livekit.io
