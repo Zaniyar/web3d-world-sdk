@@ -20,7 +20,7 @@ This SDK puts them on one Earth. Your world stays yours, on your server, exactly
 
 Left and right are **two different worlds** that lie on the same place on Earth. Two people, two browsers, one course. Each sees the other one drive past as a hologram, because in the other world that car is real.
 
-<sub>Recorded in our own two test worlds, on a slowed-down clock because the recording computer has no graphics card. The display on top belongs to web3d.world and is not part of this repository.</sub>
+<sub>Recorded in our own two test worlds, on a slowed-down clock because the recording computer has no graphics card. The display on top belongs to web3d.world and is not part of this repository. The layers on the Earth above are examples, not worlds that are already connected.</sub>
 
 ## What your world gets
 
