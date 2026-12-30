@@ -49,7 +49,7 @@ This local page is not the automatic test on web3d.world. That one also opens th
 
 ## Run the rooms on a server
 
-The room server accepts connections only from the address in `PUBLIC_ORIGIN`. Put a proxy with HTTPS in front that passes on WebSocket connections to `/live`.
+The room server accepts connections only from the address in `PUBLIC_ORIGIN`. Put a proxy with HTTPS in front that passes on WebSocket connections to `/live`. If you write your own client: close the socket with code 1000 when someone leaves on purpose. Any other ending counts as a lost connection, and the figure stays visible for a moment.
 
 | Variable | Meaning | Default |
 |---|---|---|
