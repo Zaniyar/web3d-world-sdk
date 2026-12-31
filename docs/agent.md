@@ -11,7 +11,7 @@ Web3D.World is a globe of 3D worlds that other people built. Visitors dive into 
 3. Let the creator publish it the way this project is usually published, run our check, and fix what it reports until it passes.
 4. Tell the creator to submit the world themselves.
 
-**Where the code comes from.** The SDK is a handful of plain JavaScript files that the browser loads from `https://web3d.world/sdk/v1/` when the world runs inside our page. There is nothing to download or install, no npm package, no account and no key. The code you write yourself is in step 2, ready to copy. You can read the source at https://github.com/Zaniyar/web3d-world-sdk.
+**Where the code comes from.** The SDK is a handful of plain JavaScript files that the browser loads from `https://web3d.world/sdk/v1/` when the world runs inside our page. Your project needs no npm package, no account and no key. Only the optional test on your own computer in step 6 clones a repository and installs something, and that stays outside the project. The code you write yourself is in step 2, ready to copy. You can read the source at https://github.com/Zaniyar/web3d-world-sdk.
 
 ## Rules
 
@@ -47,7 +47,7 @@ Load it only when the page runs inside another page, so that nothing changes on 
 // web3d-link.js
 const SDK = 'https://web3d.world/sdk/v1/';
 
-// Step 1: say hello. Call it first, before the heavy loading starts.
+// First: say hello. Call it first, before the heavy loading starts.
 export async function openWeb3D() {
   if (window.parent === window) return null;                        // running on its own
   try {
@@ -59,7 +59,7 @@ export async function openWeb3D() {
   } catch (e) { console.warn('Playing without Web3D.World', e); return null; }
 }
 
-// Step 2: join, as soon as the scene and the player exist.
+// Then: join, as soon as the scene and the player exist.
 export function joinWeb3D({ link, dirOf, createPresence }, { THREE, scene, getCamera, groundAt, material, player, isFree = () => true }) {
   const put = ({ lat, lon, bearing }) => {                          // bearing: 0 north, 90 east
     const [x, z] = link.local(lat, lon), [dx, dz] = dirOf(link.frame, bearing);
@@ -120,7 +120,7 @@ Three things are required, and the automatic test checks each of them:
 | **Multiplayer** | `createPresence()`, or `link.on('peers')` and your own figures | puts a second traveller in front of the first |
 | **Portal** | `presence.placePortal()`, or `link.portalSpot()` and `link.portal()` | walks through it |
 
-**Tell us how the visitor moves.** Our server accepts 14 metres per second on foot, with a single jump now and then for a teleport. Faster positions are ignored, and the others then see the visitor standing still. If your world lets people cycle, drive or fly by its own means, add the way as the last value: `link.pose(x, y, z, dx, dz, 'bike')` up to 28 m/s, `'car'` up to 90, `'fly'` up to 320. On foot, leave it out. Vehicles that people share, boats included, need no such value, see "Vehicles, doors and other things people share": while someone sits, the server uses the place of the vehicle.
+**Tell us how the visitor moves.** Our server accepts 14 metres per second on foot, with a single jump now and then for a teleport. Faster positions are ignored, and the others then see the visitor standing still. If your world lets people cycle, drive or fly by its own means, add the way as the last value: `link.pose(x, y, z, dx, dz, 'bike')` up to 28 m/s, `'car'` up to 90, `'fly'` up to 320. On foot, leave it out. These are the outer limits for a person, not a speed to aim for. Vehicles that people share, boats included, need no such value, see "Vehicles, doors and other things people share": while someone sits, the server uses the place of the vehicle.
 
 Place the portal where a visitor sees it soon after arriving and can walk through it from both sides. The example looks for free ground 12 metres away with `isFree`. If it finds none, it puts the portal straight ahead, so look at the result once. One portal is enough, near the arrival point where the visitor lands.
 
@@ -144,6 +144,8 @@ The extras stand at the end of this page, after step 7. Read only those that fit
 | has a car, boat, lift, door or anything else people use together | "Vehicles, doors and other things people share" |
 | has its own multiplayer, scores, money or a loading screen | "State, money and connection" |
 | has its own characters or clothes | "Your own figures for the others", "Avatars that people bring along" |
+| should be livelier: jumping, games, a race | "Jump, duck and slap", "Games without code", "A race" |
+| should feel good with a phone as the controller | "The phone as a controller". It also works without. |
 | changes with the time of day or the season | "Time of day and seasons" |
 | should open in a headset, and the creator wants it | "VR headsets (beta)" |
 
@@ -419,7 +421,7 @@ taxi.on((t, why) => { if (why === 'held') placeCar(t.where()); });
 - **When the driver leaves or walks through the portal,** the vehicle stays where it is. After a lost connection the seat stays reserved for 30 seconds. An empty vehicle returns to its first place after 5 minutes; `home: 60` changes that to 60 seconds, `home: 0` switches it off.
 - **Limits:** 100 things per world and room, 60 seats per thing, 2 KB per description, 1 KB per state.
 
-Top speed by `type`, in metres per second: `bike` 20, `horse` 20, `car` 75, `bus` 40, `truck` 40, `tram` 30, `train` 110, `boat` 35, `plane` 300, `helicopter` 100, `lift` 12, `other` 75. `seat` and `door` do not move.
+Shared vehicles have their own top speeds, a little below the limits of `link.pose()`. By `type`, in metres per second: `bike` 20, `horse` 20, `car` 75, `bus` 40, `truck` 40, `tram` 30, `train` 110, `boat` 35, `plane` 300, `helicopter` 100, `lift` 12, `other` 75. `seat` and `door` do not move.
 
 **People in other worlds at the same place see it too.** When someone drives your taxi, a visitor in another version of this place sees a plain, half-transparent car there. Your model is not loaded anywhere else. The other way round, `createPresence()` decides what appears in your world:
 
@@ -435,6 +437,65 @@ Then add `can` and `keys` to `connect` in `web3d.json` (step 5): what visitors c
 ```
 "connect": { "can": ["walk", "drive"], "keys": { "enter": "KeyF", "forward": "KeyW" } }
 ```
+
+### Jump, duck and slap
+
+One call, and visitors can jump (Space), duck (C, held) and give each other a harmless slapstick slap (Q). Everyone nearby sees it, also in other versions of the place. Load `moves.js` like the other two files, `import(SDK + 'moves.js')`, and call it once after `createPresence()`:
+
+```js
+const moves = createMoves(link, { can: () => !driving });   // false while it makes no sense, such as in a vehicle
+// every frame, for your own figure:
+figure.position.y = ground + moves.up;
+// or, if the visitor is the camera:
+camera.position.y = eyes + moves.up - moves.low;
+```
+
+`moves.up` and `moves.low` are metres, so divide by `unit` if yours is not 1. Keep sending the height of the ground to `link.pose()`, the jump travels by itself. If your world already has a jump, pass `keys: null` and call `moves.jump()` from your own code. `jump: false`, `slap: false` or `duck: false` leaves one out. If one of the keys is taken, change it: `keys: { slap: 'KeyX' }`.
+
+### Games without code: tag and treasure hunt
+
+Tag and a treasure hunt run in any connected world. You program nothing, you only allow them, under `connect` in `web3d.json`:
+
+```
+"games": ["tag", "hunt"]
+```
+
+Everybody at the place plays the same round, also people in other versions of it. Tag needs two people and a ring of 45 metres, the hunt works from one person within 80 metres. Without the entry there are no games. Ask the creator first.
+
+### A race
+
+People in different worlds at the same place can race the same course at the same time. It needs a road that is free over its full width, up to 4 metres high and 7 metres at the start line: the server knows no walls. Load `race.js` like the other files:
+
+```js
+const race = createRace(link, { THREE, scene, camera: getCamera, ground: groundAt });
+// in the loop, before your own controls:
+if (race.update(dt)) { player.x = race.me.x; player.z = race.me.z; }   // the race drives and moves the camera
+else { /* walk, drive and move the camera as usual */ }
+```
+
+The course stands under `connect`, 4 to 60 points in driving order. The first is the start line, and the end joins the start by itself. It may be 150 to 4000 metres long, and bends need a radius of at least 7 metres, more on a wide road:
+
+```
+"race": { "line": [[-9.1300, 38.7118], ...], "width": 9, "laps": 2 }
+```
+
+Worlds with exactly the same line, width and laps share one race and one best time. If another world at this place already has a course, use the same numbers.
+
+### The phone as a controller
+
+On a computer, visitors can scan a code on our page and use their phone as the controller. **Your world has to do nothing for that:** the stick presses W A S D, or the key you name as `connect.keys.forward`. It feels better if you read the stick yourself:
+
+```js
+link.pad.show({ left: 'stick', right: 'look', buttons: [{ id: 'horn', label: 'Horn' }] });   // up to six buttons
+// every frame:
+if (link.pad.on) {
+  walk(link.pad.x, link.pad.y);                // -1 to 1, right and forward are positive
+  turn(link.pad.look.x * dt);
+  if (link.pad.down('horn')) horn();
+}
+```
+
+After `show()` the phone presses no keys any more, so read everything you need from `link.pad`. The buttons for jump, duck and slap appear by themselves if you use `createMoves()`.
 
 ### VR headsets (beta)
 
