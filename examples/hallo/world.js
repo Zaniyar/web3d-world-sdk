@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { connect, dirOf } from '/_web3d/sdk/web3d.js';
 import { createPresence } from '/_web3d/sdk/scene.js';
+import { createMoves } from '/_web3d/sdk/moves.js';
 import { createRace } from '/_web3d/sdk/race.js';
 import { createVR } from '/_web3d/sdk/vr.js';
 
@@ -59,7 +60,8 @@ let pad = null,
   each = () => {},
   taxi = null,
   vr = null,
-  race = null;
+  race = null,
+  moves = null;
 // A car of our own. On its own page it simply stands there, with the link everyone can get in.
 const car = new THREE.Group();
 {
@@ -115,6 +117,8 @@ connect().then((link) => {
   });
   // Race: the course is in world.json. Everyone who names the same course races along, each in their own version of the place.
   race = createRace(link, { THREE, scene, camera: () => camera, ground: () => 0, vr });
+  // Jump with Space, duck with C, slap with Q. On the phone as a controller each gets a button. Not while driving.
+  moves = createMoves(link, { can: () => taxi?.seat == null && !race.on && !vr.on });
   // Clock: the tram is a function of time, so it is in the same place for everyone.
   time = () => link.time() ?? performance.now() / 1000;
   // Phone as a controller: the visitor scans a code and steers with a finely graded stick. Without these lines it would press W, A, S, D and F.
@@ -128,7 +132,10 @@ connect().then((link) => {
       ]
     });
     pad.hear((what, id) => {
-      if (what === 'down') id === 'board' ? board() : toggle();
+      if (what === 'down') {
+        if (id === 'board') board();
+        if (id === 'lamp') toggle();
+      }
     });
   }
   // Things: the lamp belongs to everyone. Press E and it switches for all.
@@ -225,6 +232,7 @@ connect().then((link) => {
     wheel,
     vr,
     race,
+    moves,
     get taxi() {
       return taxi;
     },
@@ -239,7 +247,7 @@ let last = performance.now();
 renderer.setAnimationLoop((now) => {
   const dt = Math.min(0.1, (now - last) / 1000),
     push = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0) + (pad?.go ?? 0),
-    go = push * dt * 6,
+    go = push * dt * (moves?.low ? 2.5 : 6),
     steer =
       (keys.KeyA || keys.ArrowLeft ? 1 : 0) -
       (keys.KeyD || keys.ArrowRight ? 1 : 0) +
@@ -269,10 +277,11 @@ renderer.setAnimationLoop((now) => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   }
-  const back = taxi?.seat != null ? 9 : 5;
-  if (!vr?.on && !racing) camera.position.set(me.x - Math.sin(me.a) * back, 3.2, me.z - Math.cos(me.a) * back);
+  const up = (moves?.up ?? 0) - (moves?.low ?? 0),
+    back = taxi?.seat != null ? 9 : 5; // you are the camera here, so it jumps and ducks, too
+  if (!vr?.on && !racing) camera.position.set(me.x - Math.sin(me.a) * back, 3.2 + up, me.z - Math.cos(me.a) * back);
   if (!vr?.on && !racing) {
-    camera.lookAt(me.x, 1.6, me.z);
+    camera.lookAt(me.x, 1.6 + up, me.z);
     camera.updateMatrixWorld();
   }
   each(dt);

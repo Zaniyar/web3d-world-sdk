@@ -3,6 +3,7 @@
 // The same square once more, built without any engine: plain WebGL2, half metres as units, north pointing somewhere else, and a hill.
 // There is no vehicle in this world. When someone next door gets into one, the SDK shows it here all the same.
 import { connect, dirOf } from '/_web3d/sdk/web3d.js';
+import { createMoves } from '/_web3d/sdk/moves.js';
 import { createOverlay } from '/_web3d/sdk/overlay.js';
 
 // ---- 1. The world as it works on its own
@@ -85,7 +86,8 @@ const me = { x: CX, y: 0, z: CZ, a: 0 },
   eye = [0, 0, 0],
   dir = [0, 0, 1],
   keys = {};
-let each = () => {};
+let each = () => {},
+  moves = null;
 addEventListener('keydown', (e) => {
   keys[e.code] = true;
 });
@@ -128,11 +130,12 @@ connect().then((link) => {
       z = me.z + dx * 14 + dz * 18;
     presence.placePortal(x, z, -dx, -dz, ground(x, z));
   }
+  moves = createMoves(link); // jump with Space, duck with C, slap with Q
   each = (dt) => {
     link.pose(me.x, me.y, me.z, Math.sin(me.a), Math.cos(me.a));
     presence.update(dt, me);
   };
-  window.web3d = { link, presence, me, ground, eye };
+  window.web3d = { link, presence, me, ground, eye, moves };
   link.ready();
 });
 
@@ -153,8 +156,8 @@ const frame = (now) => {
     canvas.height = H;
   }
   eye[0] = me.x;
-  eye[1] = me.y + 3.3;
-  eye[2] = me.z;
+  eye[1] = me.y + 3.3 + ((moves?.up ?? 0) - (moves?.low ?? 0)) * 2;
+  /* half metres */ eye[2] = me.z;
   dir[0] = Math.sin(me.a);
   dir[1] = 0;
   dir[2] = Math.cos(me.a);

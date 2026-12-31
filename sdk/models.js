@@ -431,13 +431,15 @@ export const BODY = {
     10
   )
 };
-/** Where the parts go right now: [part, x, y, z, turn about x, turn about z]. walk: 0 stands, 1 walks, up to 2 runs. phase: one step pair is 2π. */
-export function joints({ walk = 0, phase = 0, sit = null, wave = 0 } = {}) {
+/** Where the parts go right now: [part, x, y, z, turn about x, turn about z]. walk: 0 stands, 1 walks, up to 2 runs. phase: one step pair is 2π. w, th: the arm of a slap, down: how low the hips are when ducking, see moves.js. */
+export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 0, down = 0 } = {}) {
+  if (sit) down = 0;
+  const fold = down > 0 ? Math.acos(1 - down / (2 * THIGH)) : 0;
   const out = [],
     run = Math.max(0, walk - 1),
     low = sit ? HIP : 0,
-    lift = sit ? -low : (-0.02 * walk * (1 + Math.cos(phase * 2))) / 2 - 0.03 * run,
-    lean = sit ? (sit === 'bike' ? 0.45 : sit === 'car' ? -0.28 : -0.1) : 0.04 * walk + 0.12 * run;
+    lift = sit ? -low : (-0.02 * walk * (1 + Math.cos(phase * 2))) / 2 - 0.03 * run - 0.73 * down,
+    lean = sit ? (sit === 'bike' ? 0.45 : sit === 'car' ? -0.28 : -0.1) : 0.04 * walk + 0.12 * run + down * 0.7;
   out.push(['trunk', 0, lift + HIP * (1 - Math.cos(lean)), -HIP * Math.sin(lean), lean, 0]);
   for (const s of [1, -1]) {
     const p = phase + (s > 0 ? 0 : Math.PI),
@@ -449,14 +451,14 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0 } = {}) {
             : sit === 'car'
               ? 1.62
               : 1.4
-        : (0.42 * Math.min(1, walk) + 0.25 * run) * Math.sin(p),
+        : (0.42 * Math.min(1, walk) + 0.25 * run) * Math.sin(p) * (1 - down) + fold,
       bend = sit
         ? sit === 'bike'
           ? 1.1 + 0.4 * Math.cos(p)
           : sit === 'car'
             ? 0.75
             : 1.25
-        : Math.min(1, walk) * (0.12 + (0.55 + 0.7 * run) * Math.max(0, Math.cos(p)) ** 1.5);
+        : Math.min(1, walk) * (0.12 + (0.55 + 0.7 * run) * Math.max(0, Math.cos(p)) ** 1.5) * (1 - down) + 2 * fold;
     const y = HIP + lift,
       side = s * (sit === 'horse' ? 0.2 : 0.095);
     out.push(
@@ -471,16 +473,40 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0 } = {}) {
             ? 1.0
             : 1.05
         : -(0.36 * Math.min(1, walk) + 0.4 * run) * Math.sin(p) + 0.25 * run,
-      sy = SHOULDER + lift,
+      sy = HIP + lift + (SHOULDER - HIP) * Math.cos(lean),
       sz = (SHOULDER - HIP) * Math.sin(lean);
     out.push(
       up
         ? ['arm', s * 0.215, sy, sz, -0.25, Math.PI * 0.86 * s + Math.sin(wave * 9) * 0.28]
-        : ['arm', s * 0.215, sy, sz, -reach, s * 0.09]
+        : ['arm', s * 0.215, sy, sz, ...(w > 0 && s < 0 && !sit ? aim(w, th, -reach, s * 0.09) : [-reach, s * 0.09])]
     );
   }
   return out;
 }
+/** The right arm on its way from where it hangs to the swing, as turns about x and z. */
+function aim(w, th, a, b) {
+  const p = [-Math.cos(th), 0.12, Math.sin(th)],
+    q = [Math.sin(b), -Math.cos(b) * Math.cos(a), -Math.cos(b) * Math.sin(a)],
+    v = p.map((x, i) => x * w + q[i] * (1 - w)),
+    l = Math.hypot(...v) || 1;
+  return [Math.atan2(-v[2], -v[1]), Math.asin(Math.max(-1, Math.min(1, v[0] / l)))];
+}
+/** A small star, for whoever was slapped. */
+export const STAR = (() => {
+  const t = [],
+    c = [];
+  for (const z of [1, -1])
+    for (let i = 0; i < 10; i++) {
+      const p = (k) => {
+        const a = (k / 10) * 2 * Math.PI,
+          r = k % 2 ? 0.42 : 1;
+        return [Math.sin(a) * r, Math.cos(a) * r, 0];
+      };
+      t.push(0, 0, z * 0.25, ...p(z > 0 ? i + 1 : i), ...p(z > 0 ? i : i + 1));
+      for (const v of [1, 0.78, 0.78]) c.push(v, v, v);
+    }
+  return { tri: new Float32Array(t), shade: new Float32Array(c) };
+})();
 /** Everything in one piece, for figures far away. */
 export const FAR = (() => {
   const tri = [],

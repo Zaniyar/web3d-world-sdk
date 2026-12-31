@@ -12,7 +12,9 @@ import { createPads } from './pad.mjs';
 import { Passages } from './passages.mjs';
 import { LIMITS, Room } from './room.mjs';
 import { ticket } from './voice.mjs';
+import hunt from './games/hunt.mjs';
 import race from './games/race.mjs';
+import tag from './games/tag.mjs';
 
 // Seconds of silence: ask, tell the others the connection is gone, give up. Someone only looking at the globe is asked less often.
 const SILENT = { ask: 1.5, lost: 4, end: 12, idle: 8, idleEnd: 20 };
@@ -75,7 +77,10 @@ export function createLive({
   voice = null,
   rifts = [],
   ended = () => [],
-  past = () => []
+  past = () => [],
+  dressed = () => null,
+  reported = () => {},
+  edition = ''
 }) {
   let region = regions(worlds);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 }),
@@ -121,7 +126,7 @@ export function createLive({
       seed: crypto.randomInt(2 ** 31),
       now,
       worlds,
-      rules: { race, ...rules },
+      rules: { race, tag, hunt, ...rules },
       award,
       blocked,
       inside,
@@ -165,6 +170,7 @@ export function createLive({
   function welcome(ws) {
     const c = { ws, pid: null, heard: performance.now(), mute: false, budget: BURST, visit: null, room: null };
     all.add(c);
+    if (edition) send(c, { t: 'edition', v: edition });
     send(c, globe());
     send(c, { t: 'passages', list: passages.list });
     tellNow(c, groups());
@@ -301,6 +307,7 @@ export function createLive({
             ['harass', 'hate', 'sexual', 'minor', 'other'].includes(m.report) ? m.report : 'other',
             now()
           );
+        if (day < 20) reported(o.pid, m.report, c.pid);
       }
       send(c, { t: 'answer', n: m.n, ok: true });
     } else if (m.t === 'unblock') {
@@ -309,7 +316,11 @@ export function createLive({
       db.prepare('DELETE FROM block WHERE pass=?').run(c.pid);
       send(c, { t: 'answer', n: m.n, ok: true, count: all.length });
     } else if (m.t === 'wave') c.room.wave(c.pid);
-    else if (c.hall || m.visit !== c.visit.id) send(c, { t: 'answer', n: m.n, ok: false, error: 'not_there' });
+    else if (m.t === 'jump' || m.t === 'duck' || m.t === 'moves' || m.t === 'slap') {
+      const ok = c.hall ? m.visit === 'hall' : m.visit === c.visit.id,
+        r = ok && c.room[m.t](c.pid, m);
+      if (m.n) send(c, { t: 'answer', n: m.n, ...(r || { ok: false, error: 'not_there' }) });
+    } else if (c.hall || m.visit !== c.visit.id) send(c, { t: 'answer', n: m.n, ok: false, error: 'not_there' });
     else if (m.t === 'share') send(c, { t: 'answer', n: m.n, ...c.room.share(c.pid, m) });
     else if (
       m.t === 'thing' ||
@@ -378,6 +389,8 @@ export function createLive({
     c.room.join(key, {
       name: p?.name ?? '',
       hue: p?.hue ?? 0,
+      figure: p?.figure ?? null,
+      wears: c.pid && dressed(c.pid),
       world,
       eye: { lat: 0, lon: 0 },
       send: (m) => send(c, m)
@@ -426,13 +439,13 @@ export function createLive({
     c.hue = p.hue;
     c.found = new Set(p.stamps.filter((s) => v && s.world === v.world && s.place).map((s) => s.place));
     if (!v && c.hall) {
-      if (c.room?.seats.get(pid)?.here) c.room.rename(pid, p.name, p.hue);
+      if (c.room?.seats.get(pid)?.here) c.room.rename(pid, p.name, p.hue, p.figure, dressed(pid));
       else enter(c, c.hall.style);
       return;
     }
     if (c.hall) quit(c);
     if (c.visit?.id === v?.id && c.room) {
-      c.room.rename(pid, p.name, p.hue);
+      c.room.rename(pid, p.name, p.hue, p.figure, dressed(pid));
       return;
     }
     // Brought here by a passage is not the same as having found it: this side does not count during that visit.
@@ -448,7 +461,14 @@ export function createLive({
       return;
     }
     c.room = seat(c, v.world);
-    c.room.join(pid, { name: p.name, hue: p.hue, world: v.world, send: (m) => send(c, m) });
+    c.room.join(pid, {
+      name: p.name,
+      hue: p.hue,
+      figure: p.figure,
+      wears: dressed(pid),
+      world: v.world,
+      send: (m) => send(c, m)
+    });
   }
   function kick(pid) {
     passages.check();

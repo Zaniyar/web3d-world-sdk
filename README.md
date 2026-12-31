@@ -30,6 +30,8 @@ Left and right are **two different worlds** that lie on the same place on Earth.
 | **Things you use together** | Get into a car, a boat or a tram. Others get in with you, or ride along from the world next door. |
 | **One clock** | The same second and the same dice for everyone. Trams, lights and weather run in step, without a server of your own. |
 | **A portal** | People walk out of your world and into the next one, with the same name, passport and coins. |
+| **Games** | Tag, a treasure hunt and races, played across all versions of a place at once. The rules run on the server. |
+| **Figures people keep** | Visitors look the same in every world, in a figure or an avatar they chose themselves. |
 | **VR** *(beta)* | Walking, hands, names and a menu for Three.js worlds. Not yet tested on a real headset. |
 
 No build step, no dependencies. Three.js, or [no engine at all](examples/hallo-pur/world.js). And when your world runs on its own address, the SDK does nothing.
@@ -99,7 +101,7 @@ Change the SDK address back before you publish. Then [submit your world](https:/
 
 | Folder | Content |
 |---|---|
-| `sdk/` | Runs inside the worlds, without a build step and without dependencies. `web3d.js` is the link, `scene.js` draws travellers and portal with your Three.js, `overlay.js` without any engine. `vr.js` adds VR to Three.js worlds, `race.js` a race across versions of a place, `pad.js` the phone as a controller (the page to scan is part of web3d.world, not of this repository). |
+| `sdk/` | Runs inside the worlds, without a build step and without dependencies. `web3d.js` is the link, `scene.js` draws travellers and portal with your Three.js, `overlay.js` without any engine. `vr.js` adds VR to Three.js worlds, `race.js` a race across versions of a place, `play.js` the games on foot, `moves.js` jumping and ducking, `figure.js` and `avatar.js` what people look like, `pad.js` the phone as a controller (the page to scan is part of web3d.world, not of this repository). |
 | `docs/agent.md` | The guide and the format of `web3d.json` |
 | `server/manifest.mjs` | Checks `web3d.json` |
 | `server/room.mjs`, `things.mjs`, `games/` | A room for up to 50 people: positions, shared values, vehicles, games. Knows neither network nor database. |

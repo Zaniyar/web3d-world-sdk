@@ -13,6 +13,8 @@ import { noBest } from './best.mjs';
 
 /** Metres per second on foot, by bike, by car and in the air, generously. */
 const PACE = { walk: 14, sit: 14, ride: 14, bike: 28, car: 90, fly: 320 };
+/** The slap: how near (metres), how far to the side (degrees), pause after one that landed and after one through the air, rest for the one who was hit, and how often the same two within a minute. */
+const HAND = { reach: 2.6, side: 70, pause: 2500, air: 800, rest: 1500, often: 4 };
 export const LIMITS = {
   people: 50,
   near: 2500,
@@ -27,6 +29,12 @@ export const LIMITS = {
 const isName = (s) => typeof s === 'string' && /^[\w.:\-]{1,64}$/.test(s) && s !== '__proto__';
 
 const KEYS = new WeakMap();
+/** Where people have walked, as a grid of three metres. Only the spots, never who or when, and only as long as the room exists. */
+const FLOOR = { step: 3, most: 2000 },
+  cell = (lat, lon) => [
+    Math.round((lat * 111320) / FLOOR.step),
+    Math.round((lon * 111320 * Math.cos((Math.round(lat * 10) * Math.PI) / 1800)) / FLOOR.step)
+  ];
 
 export class Room {
   /** @param o.rules game rules by name; @param o.award(pid, world, key, amount, reason) books through the passport; @param o.saved an earlier state */
@@ -41,9 +49,10 @@ export class Room {
     inside = () => true,
     kept = null,
     best = noBest,
+    luck = Math.random,
     saved = null
   }) {
-    Object.assign(this, { id, now, worlds, rules, award, blocked, kept, best });
+    Object.assign(this, { id, now, worlds, rules, award, blocked, kept, best, luck });
     this.seed = saved?.seed ?? seed;
     this.since = saved?.since ?? now();
     this.seats = new Map();
@@ -55,6 +64,7 @@ export class Room {
     this.things = new Map((saved?.things ?? []).map(([w, m]) => [w, new Map(m)]));
     this.games = new Map();
     this.skies = new Map();
+    this.floors = new Map();
     this.rides = new Things({
       now,
       inside,
@@ -80,7 +90,7 @@ export class Room {
   }
 
   /** A seat belongs to one person and survives a short loss of connection or a switch to another world of the same city. */
-  join(pid, { name, hue, world, send, eye = null }) {
+  join(pid, { name, hue, figure = null, wears = null, world, send, eye = null }) {
     let s = this.seats.get(pid);
     if (!s) {
       while ([...this.seats.values()].some((x) => x.id === this.next)) this.next = (this.next % 65535) + 1;
@@ -93,6 +103,8 @@ export class Room {
     Object.assign(s, {
       name,
       hue,
+      figure,
+      wears,
       world,
       send,
       eye,
@@ -104,7 +116,9 @@ export class Room {
       voice: false,
       ears: null,
       here: true,
-      awayAt: 0
+      awayAt: 0,
+      slap: false,
+      duck: false
     });
     if (pos) this.known(s);
     const sat = this.rides.seatOf(s);
@@ -126,14 +140,15 @@ export class Room {
     });
     return s;
   }
-  rename(pid, name, hue) {
+  rename(pid, name, hue, figure = null, wears = null) {
     const s = this.seats.get(pid);
     if (!s) return;
-    Object.assign(s, { name, hue });
+    Object.assign(s, { name, hue, figure, wears });
     this.known(s);
   }
   known(s) {
-    for (const o of this.seats.values()) if (o !== s && o.here && o.seen.has(s.id)) o.send({ t: 'who', who: [who(s)] });
+    for (const o of this.seats.values())
+      if (o !== s && o.here && o.seen.has(s.id)) o.send({ t: 'who', who: [who(s, o.world)] });
   }
   /** Another version of the same place, without leaving the room. */
   dress(pid, world) {
@@ -205,6 +220,7 @@ export class Room {
       }
       s.pos = pos;
       s.seq++;
+      this.tread(s, pos);
     }
     for (const x of this.playing(s.world)) if (x.rule.pose?.(x.ctx, x.state, s, pos)) this.tell(x);
     return s.pos;
@@ -233,6 +249,30 @@ export class Room {
       return p;
     }
     return null;
+  }
+  /** Remembers floor for games that hide something. Whoever was just moved by their world does not count: they may be standing in a wall. */
+  tread(s, p) {
+    if (
+      (p.mode && p.mode !== 'walk') ||
+      this.now() - (s.leapt ?? -1e9) < 1000 ||
+      !(this.worlds.get(s.world)?.games ?? []).some((g) => this.rules[g.rule]?.floor)
+    )
+      return;
+    let m = this.floors.get(s.world);
+    if (!m) this.floors.set(s.world, (m = new Map()));
+    const k = cell(p.lat, p.lon).join();
+    if (!m.has(k) && m.size < FLOOR.most) m.set(k, { lat: p.lat, lon: p.lon, r: 0 });
+  }
+  walked(world, lat, lon, r) {
+    const m = this.floors.get(world),
+      [a, b] = cell(lat, lon);
+    if (m)
+      for (let i = -2; i <= 2; i++)
+        for (let j = -2; j <= 2; j++) {
+          const q = m.get(`${a + i},${b + j}`);
+          if (q && distance(q.lat, q.lon, lat, lon) <= r) return true;
+        }
+    return false;
   }
   // ---- Vehicles and other things, see things.mjs
   thing(pid, m) {
@@ -277,6 +317,80 @@ export class Room {
   wave(pid) {
     const s = this.seats.get(pid);
     if (s?.pos) for (const o of this.seats.values()) if (o !== s && o.seen.has(s.id)) o.send({ t: 'wave', id: s.id });
+  }
+
+  jump(pid) {
+    const s = this.seats.get(pid),
+      t = this.now();
+    if (!s?.here || !s.pos || t - (s.jumpAt ?? -1e9) < 400) return;
+    s.jumpAt = t;
+    for (const o of this.seats.values()) if (o !== s && o.here && o.seen.has(s.id)) o.send({ t: 'jump', id: s.id });
+  }
+  /** Down as long as the key is held. It is part of who someone is right now, so people who come by later see it, too. */
+  duck(pid, { on }) {
+    const s = this.seats.get(pid),
+      t = this.now();
+    on = on === true;
+    if (!s?.here || !!s.duck === on || (on && t - (s.duckAt ?? -1e9) < 100)) return;
+    s.duck = on;
+    s.duckAt = t;
+    this.known(s);
+  }
+  /** Whether slaps are on for this person: their world has to know them, and they must not have switched them off. */
+  moves(pid, { slap }) {
+    const s = this.seats.get(pid);
+    if (s) s.slap = slap === true;
+  }
+  /** A slap reaches the nearest one close in front, or only the air. It moves nobody and changes nothing, everyone nearby just sees it. */
+  slap(pid) {
+    const s = this.seats.get(pid),
+      t = this.now();
+    if (!s?.here || !s.pos) return { ok: false, error: 'not_there' };
+    if (!s.slap || this.rides.seatOf(s)) return { ok: false, error: 'off' };
+    if (t < (s.handAt ?? 0)) return { ok: false, error: 'wait' };
+    const p = s.pos,
+      k = 111320,
+      a = (p.bearing * Math.PI) / 180,
+      hits = (s.hits ??= new Map());
+    for (const [id, l] of hits) {
+      const q = l.filter((x) => t - x < 60000);
+      q.length ? hits.set(id, q) : hits.delete(id);
+    }
+    let to = null,
+      best = HAND.reach;
+    for (const o of this.seats.values()) {
+      if (
+        o === s ||
+        !o.here ||
+        !o.pos ||
+        o.lostAt ||
+        o.duck ||
+        !o.slap ||
+        !s.seen.has(o.id) ||
+        this.rides.seatOf(o) ||
+        this.blocked(s.pid, o.pid) ||
+        t < (o.restAt ?? 0) ||
+        (hits.get(o.id)?.length ?? 0) >= HAND.often ||
+        (o.world === s.world && Math.abs(o.pos.h - p.h) > 2.5)
+      )
+        continue;
+      const n = (o.pos.lat - p.lat) * k,
+        e = (o.pos.lon - p.lon) * k * Math.cos((p.lat * Math.PI) / 180),
+        d = Math.hypot(n, e);
+      if (d < best && (d < 0.7 || (n * Math.cos(a) + e * Math.sin(a)) / d > Math.cos((HAND.side * Math.PI) / 180))) {
+        best = d;
+        to = o;
+      }
+    }
+    s.handAt = t + (to ? HAND.pause : HAND.air);
+    if (to) {
+      to.restAt = t + HAND.rest;
+      hits.set(to.id, [...(hits.get(to.id) ?? []), t]);
+    }
+    for (const o of this.seats.values())
+      if (o !== s && o.here && o.seen.has(s.id))
+        o.send({ t: 'slap', id: s.id, to: to && (o === to || o.seen.has(to.id)) ? to.id : 0 });
+    return { ok: true, to: to?.id ?? 0 };
   }
 
   // ---- Shared values
@@ -343,8 +457,9 @@ export class Room {
   }
 
   // ---- Shared games: the rules run here, never in the browser
-  /** A race on a course belongs to the place: all versions of it that name the same course play one game. Everything else belongs to its world. */
+  /** A race on a course belongs to the place: all versions of it that name the same course play one game. So do games on foot, for all versions that allow them. Everything else belongs to its world. */
   key(world, conf) {
+    if (this.rules[conf.rule]?.place) return '@place/' + conf.rule;
     if (!conf.line) return world + '/' + conf.id;
     let k = KEYS.get(conf);
     if (!k) KEYS.set(conf, (k = courseKey(conf)));
@@ -377,7 +492,18 @@ export class Room {
       dismount: (s) => {
         if (this.rides.seatOf(s)?.x.id.startsWith('@')) this.rides.rise(s);
       },
-      riding: (s) => !!this.rides.seatOf(s)?.x.id.startsWith('@')
+      riding: (s) => !!this.rides.seatOf(s)?.x.id.startsWith('@'),
+      luck: this.luck,
+      apart: (a, b) => this.blocked(a.pid, b.pid),
+      floor: (w) => this.floors.get(w)?.values() ?? [],
+      walked: (...a) => this.walked(...a),
+      named: (w) => {
+        const x = this.worlds.get(w);
+        return [
+          ...(x?.arrivals ?? []).map((p) => ({ lat: p.lat, lon: p.lon, r: 3 })),
+          ...(x?.places ?? []).map((p) => ({ lat: p.lat, lon: p.lon, r: p.radius }))
+        ];
+      }
     };
     this.games.set(key, (x = { rule, ctx, here, state: rule.init(ctx) }));
     return x;
@@ -438,7 +564,7 @@ export class Room {
       near.forEach(([, o], i) => {
         const was = s.seen.get(o.id),
           key = o.world;
-        if (!was || was.key !== key) fresh.push(who(o));
+        if (!was || was.key !== key) fresh.push(who(o, s.world));
         if (
           !was ||
           was.key !== key ||
@@ -483,4 +609,21 @@ export class Room {
     };
   }
 }
-const who = (s) => ({ id: s.id, name: s.name, hue: s.hue, world: s.world, lost: !!s.lostAt });
+/** What someone wears, by place on the body. So far there is only 'body', the whole avatar. Each piece says who made it and where it comes from.
+ *  only: the creator lets it be seen in their own world and nowhere else. */
+const worn = (s, seenIn) => {
+  const out = Object.entries(s.wears ?? {})
+    .filter(([, p]) => !p.only || (p.only === s.world && p.only === seenIn))
+    .map(([slot, { id, name, by, world }]) => [slot, { id, name, by, world }]);
+  return out.length ? Object.fromEntries(out) : null;
+};
+const who = (s, seenIn) => ({
+  id: s.id,
+  name: s.name,
+  hue: s.hue,
+  figure: s.figure ?? null,
+  wears: worn(s, seenIn),
+  world: s.world,
+  lost: !!s.lostAt,
+  duck: !!s.duck
+});

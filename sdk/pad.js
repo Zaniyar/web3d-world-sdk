@@ -2,7 +2,8 @@
 // Copyright 2026 Zaniyar Jahany
 // The visitor's phone as a controller. They scan a QR code in the Web3D.World display, the phone turns into a gamepad, and it stays
 // one through every world they travel to.
-//   Nothing to do: without a word from your world the stick presses W A S D and the buttons press your key for getting in and out, and Space.
+//   Nothing to do: without a word from your world the stick presses W A S D. A button appears only for what the world has:
+//   getting in and out where there is something to get into, jumping and slapping with createMoves() from moves.js.
 //   Better: read the stick yourself, finely graded, and name your own buttons:
 //     link.pad.show({ left: 'stick', right: 'look', buttons: [{ id: 'jump', label: 'Jump' }] });
 //     if (link.pad.on) { move(link.pad.x, link.pad.y); turn(link.pad.look.x * dt); if (link.pad.down('jump')) … }
@@ -10,7 +11,7 @@ import { BUTTONS, readPad } from './padwire.js';
 
 const KEYS = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
   HOLD = 0.35,
-  ACTION = { en: 'Action', de: 'Aktion', ku: 'Çalakî' };
+  RIDE = { en: 'Get in', de: 'Einsteigen', ku: 'Siwar bibe' };
 const nameOf = (code) => (code === 'Space' ? ' ' : code.replace(/^(Key|Digit)/, '').toLowerCase());
 const numberOf = (code) =>
   ({
@@ -36,17 +37,17 @@ export class Pad {
     this.pressed = new Set();
     this.fns = new Set();
     this.shown = [];
-    this.seq = null;
+    this.more = [];
+    this.told = '';
+    this.wait = false;
     const keys = link.cfg.keys ?? {};
     this.keys = { ...KEYS, up: keys.forward ?? KEYS.up };
-    this.plain = {
+    const use = { id: 'use', label: RIDE[link.pass?.lang] ?? RIDE.en, code: keys.enter ?? 'KeyF' };
+    this.plain = () => ({
       left: 'stick',
       right: null,
-      buttons: [
-        { id: 'use', label: ACTION[link.pass?.lang] ?? ACTION.en, code: keys.enter ?? 'KeyF' },
-        { id: 'jump', label: 'Space', code: 'Space' }
-      ]
-    };
+      buttons: keys.enter || [...link.rides.values()].some((t) => t.what_) ? [use] : []
+    });
     link.port.postMessage({ type: 'pad' }); // the display offers the phone only where the SDK understands it
   }
   /** Like vr.input: forward 1, back -1 and left 1, right -1. */
@@ -82,22 +83,36 @@ export class Pad {
       }
     };
   }
+  /** Buttons that go with any stick, in front of your own: createMoves() uses it. An id your layout already has stays yours. */
+  add(buttons) {
+    this.more = buttons;
+    this.lay();
+  }
   /** A short shake, where the phone can do it (Android). */
   buzz(ms = 20) {
     if (this.on) this.link.port.postMessage({ type: 'padbuzz', ms });
   }
   get layout() {
-    return this.shown.at(-1) ?? this.plain;
+    const l = this.shown.at(-1) ?? this.plain();
+    return l.left !== 'stick'
+      ? l
+      : {
+          ...l,
+          buttons: [...this.more.filter((b) => !l.buttons.some((x) => x.id === b.id)), ...l.buttons].slice(0, BUTTONS)
+        };
   }
-  lay() {
-    this.rest();
-    const { left, right, buttons } = this.layout;
-    this.link.port.postMessage({
-      type: 'padlook',
-      left,
-      right,
-      buttons: buttons.map(({ id, label }) => ({ id, label }))
-    });
+  /** Tells the phone what to show, if that has changed. Where only the buttons change, a thumb on the stick keeps steering. */
+  lay(again = false) {
+    const { left, right, buttons } = this.layout,
+      look = { left, right, buttons: buttons.map(({ id, label }) => ({ id, label })) },
+      sig = JSON.stringify(look);
+    if (sig === this.told && !again) return;
+    const stay = this.told && this.sides === left + '/' + right;
+    this.told = sig;
+    this.sides = left + '/' + right;
+    stay ? this.drop() : this.rest();
+    this.wait = this.on;
+    this.link.port.postMessage({ type: 'padlook', ...look });
   }
   say(what, id) {
     for (const f of this.fns) f(what, id);
@@ -105,6 +120,9 @@ export class Pad {
   /** Lets go of everything, so that nobody keeps running when the phone is gone. */
   rest() {
     this.x = this.y = this.look.x = this.look.y = 0;
+    this.drop();
+  }
+  drop() {
     for (const id of [...this.held]) {
       this.held.delete(id);
       this.say('up', id);
@@ -114,13 +132,15 @@ export class Pad {
   take(m) {
     if (m.on !== undefined && m.on !== this.on) {
       this.on = m.on === true;
-      if (this.on) this.lay();
+      if (this.on) this.lay(true);
       else this.rest();
       this.say(this.on ? 'on' : 'off');
     }
     const v = m.v && readPad(m.v);
     if (!v || !this.on) return;
     const { buttons } = this.layout;
+    if (!v.buttons) this.wait = false;
+    if (this.wait) v.buttons = 0; // pressed before the buttons changed: it does not count for the new ones
     this.x = v.x;
     this.y = v.y;
     this.look.x = v.lx;
@@ -131,14 +151,14 @@ export class Pad {
       now ? this.held.add(id) : this.held.delete(id);
       this.say(now ? 'down' : 'up', id);
     });
-    if (this.shown.length) return;
+    if (this.shown.length || !this.on) return;
     const want = new Set(),
       k = this.keys;
     if (v.y > HOLD) want.add(k.up);
     if (v.y < -HOLD) want.add(k.down);
     if (v.x < -HOLD) want.add(k.left);
     if (v.x > HOLD) want.add(k.right);
-    for (const b of buttons) if (this.held.has(b.id)) want.add(b.code);
+    for (const b of buttons) if (b.code && this.held.has(b.id)) want.add(b.code);
     this.press(want);
   }
   /** Worlds that know nothing about phones get ordinary key presses. */

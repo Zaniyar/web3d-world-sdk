@@ -166,7 +166,10 @@ class Link {
     const key = this.cfg.id + '/' + id;
     let t = this.rides.get(key);
     if (!t) this.rides.set(key, (t = new Thing(this, this.cfg.id, id)));
-    if (what) t.declare(what);
+    if (what) {
+      t.declare(what);
+      this.pad.lay();
+    }
     return t;
   }
   /** Everything on the move around here, including what people drive in other versions of this place. thing.foreign says which. */
@@ -328,6 +331,14 @@ class Link {
   }
   energy(delta) {
     return this.ask('energy', { delta });
+  }
+  /** Figures that this world offers its visitors, from "figures" in web3d.json: [{ key, name, leaves, worn }]. Only approved ones, so the list is empty while you test locally. */
+  async figures() {
+    return (await this.ask('figures')).list ?? [];
+  }
+  /** Shows the visitor one of these figures, for example when they click a mannequin. Web3D.World opens a window with a preview, and the visitor decides there. */
+  offer(key) {
+    this.port.postMessage({ type: 'offer', key: String(key).slice(0, 41) });
   }
   /** The traveller walked through the portal. Without a destination the chooser opens. */
   portal(to = null) {

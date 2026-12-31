@@ -4,6 +4,8 @@
 // The world passes in its own Three.js instance; the SDK does not bring a second one. Everything lives in one group, dispose() takes it all away again.
 import { Cast } from './cast.js';
 import { createPassages } from './passage.js';
+import { lookFor, puppet, Rack } from './avatar.js';
+import { describeFigure, dress, partOf } from './figure.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 /**
@@ -14,13 +16,19 @@ import { BODY, FAR, joints, model, ring } from './models.js';
  * @param opts.basic     (params) => an unlit material that fits the world's render pipeline
  * @param opts.visitors  'all' (default), 'people', 'own' or 'none': how much of the neighbouring versions of this place may appear here
  * @param opts.models    { car: (thing) => Object3D } your own look for vehicles from other versions, front towards +z, in metres
- * @param opts.person    ({ id, name, hue, foreign }) => Object3D, or { object, update(state, dt), dispose() }: your own figure for a traveller.
- *                       In metres, feet at the origin, front towards +z. state: { walk, phase, pace, sit, wave, lost }. walk: 0 stands, 1 walks, 2 runs.
+ * @param opts.person    ({ id, name, hue, foreign, figure }) => Object3D, or { object, update(state, dt), dispose() }: your own figure for a traveller.
+ *                       In metres, feet at the origin, front towards +z. state: { walk, phase, pace, sit, wave, lost, slap, hit }. walk: 0 stands, 1 walks, 2 runs.
+ *                       slap: 0 to 1 while they swing the right arm. Jumping and swaying are done for you.
  *                       lost: their connection is gone, their name shows a sign for it; draw them fainter if you can.
  *                       sit: null or 'car', 'bike', 'horse', 'seat'. Without update() we draw our figure while someone sits. Return null for ours.
+ *                       figure: what they chose in their passport, as words and colours, see describeFigure() in figure.js, or null. Called again when they change it.
  *                       Name, voice ring, place and direction stay with the SDK.
+ * @param opts.avatars   false: people who brought an avatar of their own appear as our simple figure, for example because of your style
  */
-export function createPresence(link, { THREE, scene, camera, ground, basic, visitors, models = {}, person = null }) {
+export function createPresence(
+  link,
+  { THREE, scene, camera, ground, basic, visitors, models = {}, person = null, avatars = true }
+) {
   const cast = new Cast(link, { ground, visitors, models }),
     root = new THREE.Group();
   root.name = 'web3d';
@@ -59,6 +67,7 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
       g = new THREE.Group(),
       near = new THREE.Group(),
       far = new THREE.Mesh(whole, m);
+    g.rotation.order = 'YXZ';
     for (const [part] of joints()) {
       const x = new THREE.Mesh(parts[part], m);
       x.rotation.order = 'XYZ';
@@ -67,10 +76,10 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
     g.add(near, far);
     g.scale.setScalar(S);
     root.add(flat(g));
-    const f = { g, near, far, m: [m], own: null };
+    const f = { g, near, far, m: [m], own: null, asked: q.figure, code: null, hue: q.hue };
     if (person)
       try {
-        const o = person({ id: q.id, name: q.name, hue: q.hue, foreign: q.foreign });
+        const o = person({ id: q.id, name: q.name, hue: q.hue, foreign: q.foreign, figure: describeFigure(q.figure) });
         if (o) {
           f.own = o.isObject3D ? { object: o } : o;
           g.add(f.own.object);
@@ -81,7 +90,61 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
       }
     return f;
   }
+  // What people chose in their passport. Two who look the same share it, and it is freed with the last one.
+  const closet = new Map(),
+    put = (code) => {
+      const c = closet.get(code);
+      if (!c || --c.n) return;
+      closet.delete(code);
+      for (const g of c.all) {
+        trash.delete(g);
+        g.dispose();
+      }
+    };
+  function wear(f, q) {
+    const d = dress(q.figure, true);
+    let c = null;
+    if (d) {
+      c = closet.get(q.figure);
+      if (!c) {
+        const g = Object.fromEntries(['trunk', 'thigh', 'shin', 'arm', 'arm2', 'far'].map((k) => [k, geo(d[k])]));
+        closet.set(q.figure, (c = { g, n: 0, all: Object.values(g) }));
+      }
+      c.n++;
+    }
+    put(f.code);
+    f.code = q.figure;
+    f.near.children.forEach((o, i) => {
+      const part = joints()[i][0];
+      o.geometry = c ? partOf(c.g, part, i) : parts[part];
+    });
+    f.far.geometry = c ? c.g.far : whole;
+    if (c) f.m[0].color.setRGB(1, 1, 1);
+    else f.m[0].color.setHSL((q.hue % 360) / 360, 0.8, 0.66);
+  }
+  // Avatars people brought along, see avatar.js. Until one has loaded, and for everyone further away, our own figure stands there.
+  const rack = new Rack(link),
+    looks = new Map();
+  const undress = (f) => {
+    if (!f.doll) return;
+    f.g.remove(f.doll.object);
+    f.doll.dispose();
+    f.doll = null;
+  };
+  function bring(f, q) {
+    const x = avatars ? rack.of(q) : null;
+    if (f.doll && f.doll.of !== x) undress(f);
+    if (!x || f.doll) return;
+    let l = looks.get(x);
+    if (!l) looks.set(x, (l = lookFor(THREE, x.d, x.bitmap)));
+    f.doll = puppet(THREE, l, basic({ color: new THREE.Color(1, 1, 1) }));
+    f.doll.of = x;
+    f.doll.show = 1;
+    f.g.add(f.doll.object);
+  }
   const drop = (f) => {
+    undress(f);
+    put(f.code);
     if (f.own) {
       f.g.remove(f.own.object);
       try {
@@ -124,8 +187,17 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
     root.add(flat(g));
     return { g, m: [body, edge] };
   }
+  const drop1 = (b) => {
+    free(b.g, b.m);
+    if (b.shape.once) {
+      trash.delete(b.g.geometry);
+      shapes.delete(b.shape);
+      b.g.geometry.dispose();
+    }
+  }; // the ring of a round is made anew each time
   const people = new Map(),
     rides = new Map(),
+    bits = new Map(),
     between = createPassages({ THREE, root, basic, cast });
   let door = null,
     gate = null;
@@ -159,13 +231,24 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
         cam = V.setFromMatrixPosition(camera().matrixWorld).clone();
+      if (avatars && !person)
+        rack.choose([...cast.people.values()], (q) => Math.hypot(q.x - cam.x, q.z - cam.z) / S, now);
+      for (const [x, l] of looks)
+        if (x.gone) {
+          l.dispose();
+          looks.delete(x);
+        }
       for (const q of cast.people.values()) {
         let f = people.get(q);
+        if (f?.own && f.asked !== q.figure) {
+          drop(f);
+          f = null;
+        }
         if (!f) people.set(q, (f = figure(q)));
-        const hop = now < q.wave && !q.sit ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0,
+        const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
           d = Math.hypot(q.x - cam.x, q.z - cam.z) / S;
         f.g.position.set(q.x, q.y + hop, q.z);
-        f.g.rotation.y = Math.atan2(q.dx, q.dz);
+        f.g.rotation.set(0, Math.atan2(q.dx, q.dz), q.sit ? 0 : q.move.sway);
         f.g.visible = Math.hypot(q.x - me.x, q.z - me.z) < 1500 * S;
         if (q.out >= 1) f.g.visible = false;
         if (f.show !== q.show) {
@@ -177,12 +260,35 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
           far = d > 45 && !q.sit;
         f.near.visible = !mine && !far;
         f.far.visible = !mine && far;
+        if (!mine && f.code !== q.figure) wear(f, q);
+        if (!f.own) {
+          bring(f, q);
+          if (f.doll) {
+            f.near.visible = f.far.visible = false;
+            if (f.doll.show !== q.show) {
+              const m = f.doll.object.material;
+              f.doll.show = q.show;
+              m.transparent = q.show < 1;
+              m.opacity = q.show;
+            }
+          }
+        }
         if (f.own) {
           f.own.object.visible = mine && q.out < 0.5;
           if (f.own.object.visible && f.g.visible)
             try {
               f.own.update?.(
-                { walk: q.walk, phase: q.phase, pace: q.pace, sit: q.sit, wave: now < q.wave, lost: q.lost },
+                {
+                  walk: q.walk,
+                  phase: q.phase,
+                  pace: q.pace,
+                  sit: q.sit,
+                  wave: now < q.wave,
+                  lost: q.lost,
+                  slap: q.move.w,
+                  hit: q.move.sway,
+                  duck: q.move.low
+                },
                 dt
               );
             } catch (e) {
@@ -191,13 +297,23 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
               f.own = null;
             }
         }
-        if (f.near.visible && f.g.visible) {
-          const js = joints({ walk: q.walk, phase: q.phase, sit: q.sit, wave: now < q.wave ? now / 1000 : 0 });
-          f.near.children.forEach((o, i) => {
-            const [, x, y, z, a, b] = js[i];
-            o.position.set(x, y, z);
-            o.rotation.set(a, 0, b);
+        if ((f.near.visible || f.doll) && f.g.visible) {
+          const js = joints({
+            walk: q.walk,
+            phase: q.phase,
+            sit: q.sit,
+            wave: now < q.wave ? now / 1000 : 0,
+            w: q.move.w,
+            th: q.move.th,
+            down: q.move.low
           });
+          if (f.doll) f.doll.pose(js);
+          else
+            f.near.children.forEach((o, i) => {
+              const [, x, y, z, a, b] = js[i];
+              o.position.set(x, y, z);
+              o.rotation.set(a, 0, b);
+            });
         }
         cast.put(q.tag, ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98) * S, q.z, 160 * S)));
       }
@@ -251,6 +367,39 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
         door.inner.rotation.z = pt / 0.9; // shared clock: the ring looks the same to everyone
         cast.put(p.tag, ...screen(p.x, p.y + 4.1 * S, p.z, 220 * S));
       }
+      // Games on foot, see play.js
+      const seen = new Set();
+      for (const i of cast.shapes) {
+        let b = bits.get(i.key);
+        if (b && b.shape !== i.shape) {
+          drop1(b);
+          b = null;
+        }
+        if (!b) {
+          let s = shapes.get(i.shape);
+          if (!s) shapes.set(i.shape, (s = geo(i.shape)));
+          const m = paint(0),
+            g = new THREE.Mesh(s, m);
+          m.transparent = true;
+          m.depthWrite = false;
+          m.side = THREE.DoubleSide;
+          g.renderOrder = 7;
+          g.rotation.order = 'YXZ';
+          root.add(flat(g));
+          bits.set(i.key, (b = { g, m: [m], shape: i.shape }));
+        }
+        seen.add(i.key);
+        b.g.position.set(i.x, i.y, i.z);
+        b.g.rotation.set(i.pitch, i.yaw, 0);
+        b.g.scale.set(i.s[0] * S, i.s[1] * S, i.s[2] * S);
+        if (b.color !== i.color) b.m[0].color.setRGB(...(b.color = i.color), THREE.SRGBColorSpace);
+        b.m[0].opacity = i.a;
+      }
+      for (const [k, b] of bits)
+        if (!seen.has(k)) {
+          drop1(b);
+          bits.delete(k);
+        }
       between.update(pt, now, cam, me);
       for (const q of cast.passages.values())
         cast.put(
@@ -287,7 +436,9 @@ export function createPresence(link, { THREE, scene, camera, ground, basic, visi
     /** Takes everything of ours out of the world again. */
     dispose() {
       for (const f of people.values()) drop(f);
-      for (const f of [...rides.values(), door, gate]) if (f) free(f.g, f.m);
+      for (const l of looks.values()) l.dispose();
+      rack.dispose();
+      for (const f of [...rides.values(), ...bits.values(), door, gate]) if (f) free(f.g, f.m);
       for (const g of trash) g.dispose();
       between.dispose();
       scene.remove(root);

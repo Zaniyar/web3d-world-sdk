@@ -48,6 +48,7 @@ const brief = () => ({
   name: pass.name,
   lang: pass.lang,
   hue: pass.hue,
+  figure: pass.figure,
   energy: pass.energy,
   balance: pass.balance
 });
@@ -112,7 +113,7 @@ function connect() {
     if (m.t === 'thing') keepRide(m);
     if (m.t === 'moment') sky(m);
     if (m.pass) setPass(m.pass);
-    if (['room', 'wave', 'set', 'game', 'thing', 'held'].includes(m.t)) tell({ ...m, type: m.t });
+    if (['room', 'wave', 'jump', 'slap', 'set', 'game', 'thing', 'held'].includes(m.t)) tell({ ...m, type: m.t });
   };
 }
 
@@ -261,6 +262,12 @@ async function hear(t, m) {
       const next = worlds[(worlds.indexOf(t.world) + 1) % worlds.length];
       return travel(worlds.some((w) => w.id === rest.to) ? rest.to : next.id);
     }
+    case 'figures':
+      return answer({ ok: true, list: [] });
+    case 'avatar':
+      return answer({ ok: false, error: 'missing' });
+    case 'offer':
+      return state(`On Web3D.World, a window with the figure "${String(rest.key).slice(0, 41)}" opens here`);
     case 'clock':
       return answer(await ask({ t: 'clock' }));
     case 'pose':
@@ -272,6 +279,11 @@ async function hear(t, m) {
       return rideAlong(rest);
     case 'drive':
       return say({ t: 'drive', visit: t.visit, ...rest });
+    case 'jump':
+    case 'duck':
+    case 'moves':
+      return say({ t: type, visit: t.visit, ...rest });
+    case 'slap':
     case 'share':
     case 'play':
     case 'thing':

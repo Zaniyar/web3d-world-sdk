@@ -11,6 +11,10 @@ import { GUEST } from './passport.mjs';
 export const TERMS = 1,
   RADIUS = [50, 25000];
 const AGES = [0, 6, 12, 16];
+/** Games on foot that a world can allow with one entry. The rules run on our server, the SDK draws them. */
+export const GAMES = ['tag', 'hunt'];
+/** How many figures a world may offer its visitors. */
+export const FIGURES = 12;
 /** What people can do in a world. Without an entry they walk. */
 export const CAN = ['walk', 'drive', 'ride', 'fly'];
 
@@ -267,6 +271,53 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       );
     if (look && !Object.keys(look).length) look = undefined;
   }
+  // Optional: avatars this world offers its visitors. The files are read and checked separately, see listings.mjs.
+  let figures;
+  if (j.figures !== undefined) {
+    const seen = new Set();
+    figures = list(
+      j.figures,
+      'figures',
+      0,
+      FIGURES,
+      `At most ${FIGURES} figures. See "Figures for your visitors" in the guide.`
+    ).map((f, i) => {
+      const w = `figures[${i}]`,
+        id =
+          /^[a-z0-9][a-z0-9-]{0,40}$/.test(f?.id ?? '') && !seen.has(f.id)
+            ? f.id
+            : bad(w + '.id', 'must be unique, in lower case letters, digits and hyphens.', 'For example "knight".');
+      seen.add(id);
+      let file = null;
+      try {
+        file = new URL(f?.file, fileOf(url));
+      } catch {
+        /* below */
+      }
+      if (
+        typeof f?.file !== 'string' ||
+        !file ||
+        file.origin !== url.origin ||
+        !/\.w3a$/.test(file.pathname) ||
+        file.href.length > 300
+      ) {
+        bad(
+          w + '.file',
+          'must be a .w3a file on the same site as your world.',
+          'Convert your VRM file at https://web3d.world/figure.html and put the result next to web3d.json, for example "figures/knight.w3a".'
+        );
+        file = null;
+      }
+      if (typeof f?.leaves !== 'boolean')
+        bad(
+          w + '.leaves',
+          'must be true or false.',
+          'true: visitors may keep it when they travel on. false: it is seen only inside your world.'
+        );
+      return { key: id, name: text(f?.name, w + '.name', 40), file: file?.href, leaves: f?.leaves === true };
+    });
+    if (!figures.length) figures = undefined;
+  }
   // The shared pool for models comes later. The name is reserved, entries have no effect yet.
   if (j.assets !== undefined)
     hints.push(
@@ -313,6 +364,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
     era,
     ...(moment && { moment }),
     ...(look && { look }),
+    ...(figures && { figures }),
     listed: true
   };
   if (j.connect === undefined && !linkOnly)
@@ -569,6 +621,20 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
         );
     }
   }
+  // Optional: games on foot. Without an entry there are none.
+  const plays = [
+    ...new Set(
+      list(
+        opt(k.games, []),
+        'connect.games',
+        0,
+        GAMES.length,
+        `Leave it out, or list the games you allow: ${GAMES.join(', ')}.`
+      )
+    )
+  ];
+  if (plays.some((v) => !GAMES.includes(v)))
+    bad('connect.games', `may contain ${GAMES.join(', ')}.`, 'Leave it out if you want no games in your world.');
   if (out.length) throw new Problems('file', out);
   return {
     listed: j.listed !== false,
@@ -587,7 +653,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       ...(check.length && { check }),
       arrivals,
       places,
-      games: race ? [race] : []
+      games: [...(race ? [race] : []), ...plays.map((id) => ({ id, rule: id }))]
     }
   };
 }

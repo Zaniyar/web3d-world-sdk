@@ -3,12 +3,19 @@
 // The same as scene.js for worlds without Three.js: people, vehicles from other versions of this place and the portal on a clear layer over the world.
 // The world only says where its camera is. The layer cannot see the world's depth, so walls hide nobody unless the world answers "hidden".
 import { Cast } from './cast.js';
+import { matrices, Rack } from './avatar.js';
+import { dress, partOf } from './figure.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 const VS = `#version 300 es
 in vec3 p; in vec3 c; uniform mat4 M, VP; out vec3 v; void main() { v = c; gl_Position = VP * M * vec4(p, 1.0); }`;
 const FS = `#version 300 es
 precision mediump float; in vec3 v; uniform vec4 k; uniform float lit; out vec4 o; void main() { vec3 q = k.rgb * mix(vec3(1.0), v, lit); o = vec4(q * k.a, k.a); }`;
+// Avatars people brought along: one mesh that bends at seven joints, with a picture, see avatar.js
+const VA = `#version 300 es
+in vec3 p; in vec2 t; in vec4 s; in vec3 c; uniform mat4 M, VP, B[7]; out vec3 v; out vec2 u; void main() { v = c; u = t; vec4 q = vec4(p * 2.6, 1.0); q = B[int(s.x)] * q * s.z / 255.0 + B[int(s.y)] * q * s.w / 255.0; gl_Position = VP * M * vec4(q.xyz, 1.0); }`;
+const FA = `#version 300 es
+precision mediump float; in vec3 v; in vec2 u; uniform sampler2D map; uniform float a, cut; out vec4 o; void main() { vec4 q = texture(map, u); if (q.a < cut) discard; o = vec4(q.rgb * v * a, a); }`;
 const hsl = (h, s, l) => {
   const f = (n) => {
     const k = (n + (h % 360) / 30) % 12;
@@ -63,20 +70,22 @@ const limb = (x, y, z, a, b) => {
  * @param opts.ground    (x, z, h) => ground height in the world
  * @param opts.hidden    (x, y, z) => true when something of the world stands in front of this point (optional)
  * @param opts.visitors  'all' (default), 'people', 'own' or 'none'. Own models need scene.js, so 'own' shows people only here.
+ * @param opts.avatars   false: people who brought an avatar of their own appear as our simple figure
  */
-export function createOverlay(link, { camera, ground, hidden = () => false, visitors }) {
+export function createOverlay(link, { camera, ground, hidden = () => false, visitors, avatars = true }) {
   const cast = new Cast(link, { ground, visitors }),
     S = cast.S,
     canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:39';
   document.body.append(canvas);
-  let gl, prog, at, shapes;
-  const make = (t, s) => {
-    const x = gl.createShader(t);
-    gl.shaderSource(x, s);
-    gl.compileShader(x);
-    gl.attachShader(prog, x);
-  };
+  let gl, prog, at, shapes, doll;
+  const rack = new Rack(link),
+    make = (t, s, to = prog) => {
+      const x = gl.createShader(t);
+      gl.shaderSource(x, s);
+      gl.compileShader(x);
+      gl.attachShader(to, x);
+    };
   function start() {
     gl = canvas.getContext('webgl2', { alpha: true, antialias: true, premultipliedAlpha: true });
     if (!gl) return;
@@ -93,6 +102,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     }
     at = Object.fromEntries(['M', 'VP', 'k', 'lit'].map((n) => [n, gl.getUniformLocation(prog, n)]));
     shapes = new Map();
+    doll = null;
     gl.enable(gl.DEPTH_TEST);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.enable(gl.BLEND);
@@ -110,17 +120,18 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     if (s) return s;
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
+    const bufs = [];
     [key, line ? null : d.shade].forEach((a, i) => {
       if (!a) {
         gl.vertexAttrib3f(i, 1, 1, 1);
         return;
       }
-      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bindBuffer(gl.ARRAY_BUFFER, (bufs[i] = gl.createBuffer()));
       gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 0, 0);
     });
-    shapes.set(key, (s = { vao, n: key.length / 3, line }));
+    shapes.set(key, (s = { vao, bufs, n: key.length / 3, line }));
     return s;
   };
   const draw = (s, M, rgb, a = 1, lit = 1) => {
@@ -130,6 +141,70 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     gl.uniform1f(at.lit, s.line ? 0 : lit);
     gl.drawArrays(s.line ? gl.LINES : gl.TRIANGLES, 0, s.n);
   };
+  /** Draws one avatar. The program is only built when somebody wears one. */
+  function dolls(x, M, VP, js, a) {
+    if (!doll) {
+      const pr = gl.createProgram();
+      make(gl.VERTEX_SHADER, VA, pr);
+      make(gl.FRAGMENT_SHADER, FA, pr);
+      ['p', 't', 's', 'c'].forEach((n, i) => gl.bindAttribLocation(pr, i, n));
+      gl.linkProgram(pr);
+      doll = {
+        pr,
+        looks: new Map(),
+        at: Object.fromEntries(['M', 'VP', 'B', 'a', 'cut'].map((n) => [n, gl.getUniformLocation(pr, n)]))
+      };
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) {
+        console.warn('[web3d] avatars', gl.getProgramInfoLog(pr));
+        doll.off = true;
+      }
+    }
+    if (doll.off) return false;
+    let l = doll.looks.get(x);
+    if (!l) {
+      const vao = gl.createVertexArray(),
+        bufs = [],
+        fill = (to, data) => {
+          const b = gl.createBuffer();
+          bufs.push(b);
+          gl.bindBuffer(to, b);
+          gl.bufferData(to, data, gl.STATIC_DRAW);
+        },
+        d = x.d;
+      gl.bindVertexArray(vao);
+      [
+        [d.position, 3, gl.SHORT, true, 8],
+        [d.uv, 2, gl.UNSIGNED_SHORT, true, 4],
+        [d.skin, 4, gl.UNSIGNED_BYTE, false, 4],
+        [d.light, 3, gl.UNSIGNED_BYTE, true, 4]
+      ].forEach(([data, n, type, norm, step], i) => {
+        fill(gl.ARRAY_BUFFER, data);
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i, n, type, norm, step, 0);
+      });
+      fill(gl.ELEMENT_ARRAY_BUFFER, d.index);
+      const map = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, map);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, x.bitmap);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(112) }));
+    }
+    gl.useProgram(doll.pr);
+    gl.uniformMatrix4fv(doll.at.VP, false, VP);
+    gl.uniformMatrix4fv(doll.at.M, false, M);
+    gl.uniformMatrix4fv(doll.at.B, false, matrices(x.d, js, l.B));
+    gl.uniform1f(doll.at.a, a);
+    gl.uniform1f(doll.at.cut, x.d.cut ? 0.5 : 0);
+    gl.bindTexture(gl.TEXTURE_2D, l.map);
+    gl.bindVertexArray(l.vao);
+    gl.drawElements(gl.TRIANGLES, x.d.t * 3, gl.UNSIGNED_SHORT, 0);
+    gl.useProgram(prog);
+    return true;
+  }
   /** Eye point and a matrix that looks from there. Everything is drawn relative to the eye, so far-off coordinates stay exact. */
   function look() {
     const c = camera();
@@ -174,8 +249,9 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       )
     ];
   }
-  let clear = true;
-  const drawn = { people: 0, rides: 0 };
+  let clear = true,
+    kept = new Set();
+  const drawn = { people: 0, rides: 0, avatars: 0 };
   return {
     canvas,
     cast,
@@ -188,7 +264,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
         [eye, VP] = look();
-      drawn.people = drawn.rides = 0;
+      drawn.people = drawn.rides = drawn.avatars = 0;
       const screen = (x, y, z, far) => {
         const p = [x - eye[0], y - eye[1], z - eye[2]],
           w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15];
@@ -215,7 +291,11 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         );
       if (p) cast.put(p.tag, ...screen(p.x, p.y + 4.1 * S, p.z, 220 * S));
       if (c) cast.put(c.tag, ...screen(c.x, c.y + 9 * S, c.z, 4000 * S));
-      if (!gl || (clear && !cast.people.size && !cast.rides.size && !cast.passages.size && !p && !c)) return;
+      if (
+        !gl ||
+        (clear && !cast.people.size && !cast.rides.size && !cast.passages.size && !cast.shapes.length && !p && !c)
+      )
+        return;
       const r = Math.min(devicePixelRatio, 1.5),
         W = Math.round(innerWidth * r),
         H = Math.round(innerHeight * r);
@@ -262,25 +342,65 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         draw(shape(DOOR[2]), rel(c.x, c.y + 60 * S, c.z, 0, 0, 0, S, 120 * S, S), [0.36, 1, 0.75]);
         clear = false;
       }
+      const loose = (i) => {
+        if (hidden(i.x, i.y + 0.5 * S, i.z)) return;
+        draw(shape(i.shape), rel(i.x, i.y, i.z, i.yaw, i.pitch, 0, i.s[0] * S, i.s[1] * S, i.s[2] * S), i.color, i.a);
+        clear = false;
+      }; // games on foot, see play.js
+      if (avatars) rack.choose([...cast.people.values()], (q) => Math.hypot(q.x - eye[0], q.z - eye[2]) / S, now);
+      if (doll)
+        for (const [x, l] of doll.looks)
+          if (x.gone) {
+            gl.deleteVertexArray(l.vao);
+            for (const b of l.bufs) gl.deleteBuffer(b);
+            gl.deleteTexture(l.map);
+            doll.looks.delete(x);
+          }
+      const worn = new Set();
       for (const q of cast.people.values()) {
         const d = Math.hypot(q.x - eye[0], q.z - eye[2]) / S;
         if (d > 1500 || q.out >= 1 || hidden(q.x, q.y + 1.2 * S, q.z)) continue;
-        const hop = now < q.wave && !q.sit ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0,
-          M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, 0, S),
-          rgb = hsl(q.hue, 0.8, 0.66);
+        const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
+          M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, q.sit ? 0 : q.move.sway, S),
+          own = dress(q.figure),
+          rgb = own ? [1, 1, 1] : hsl(q.hue, 0.8, 0.66);
         clear = false;
         drawn.people++;
-        if (d > 45 && !q.sit) draw(shape(FAR), M, rgb, q.show);
+        if (own) for (const k of Object.keys(own)) if (k !== 'far' || d > 45) worn.add(own[k].tri);
+        const js =
+            d > 45 && !q.sit
+              ? null
+              : joints({
+                  walk: q.walk,
+                  phase: q.phase,
+                  sit: q.sit,
+                  wave: now < q.wave ? now / 1000 : 0,
+                  w: q.move.w,
+                  th: q.move.th,
+                  down: q.move.low
+                }),
+          x = js && avatars ? rack.of(q) : null;
+        if (x && dolls(x, M, VP, js, q.show)) {
+          drawn.avatars++;
+          continue;
+        }
+        if (!js) draw(shape(own ? own.far : FAR), M, rgb, q.show);
         else
-          for (const [part, ...j] of joints({
-            walk: q.walk,
-            phase: q.phase,
-            sit: q.sit,
-            wave: now < q.wave ? now / 1000 : 0
-          }))
-            draw(shape(BODY[part]), mul(M, limb(...j)), rgb, q.show);
+          for (const [i, [part, ...j]] of js.entries())
+            draw(shape(own ? partOf(own, part, i) : BODY[part]), mul(M, limb(...j)), rgb, q.show);
       }
+      for (const k of kept)
+        if (!worn.has(k)) {
+          const s = shapes.get(k);
+          if (s) {
+            gl.deleteVertexArray(s.vao);
+            for (const b of s.bufs) if (b) gl.deleteBuffer(b);
+            shapes.delete(k);
+          }
+        }
+      kept = worn; // clothes nobody nearby wears any more
       gl.depthMask(false);
+      for (const i of cast.shapes) loose(i);
       for (const v of cast.rides.values()) {
         if (v.veil <= 0.01 || hidden(v.x, v.y + S, v.z)) continue;
         const d = model(v.what),
@@ -298,6 +418,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       canvas.removeEventListener('webglcontextlost', lost);
       gl?.getExtension('WEBGL_lose_context')?.loseContext();
       gl = null;
+      rack.dispose();
       canvas.remove();
       cast.dispose();
     }

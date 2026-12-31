@@ -4,11 +4,19 @@
 // put your own accounts in their place. This is not the passport service that runs on web3d.world.
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import { anyFigure } from '../sdk/figure.js';
 
 /** Languages of the texts in web3d.json, with the name for guests. */
 export const GUEST = { en: 'Guest', de: 'Gast', ku: 'Mêvan' };
 /** The same limits a world meets on web3d.world, so that a refusal does not surprise you there. */
 export const RULES = { welcome: 20, stamp: 5, place: 10, once: 10, daily: 60, tripEnergy: 6, minEnergy: 10 };
+
+/** Here nobody chooses a figure: each passport gets one, always the same, so that you see how people look in your world. */
+const someFigure = (pid) => {
+  const bytes = crypto.createHash('sha256').update(pid).digest();
+  let i = 0;
+  return anyFigure(() => bytes[i++] / 256);
+};
 
 export class Refused extends Error {
   constructor(code, status = 400) {
@@ -62,6 +70,7 @@ export class Passports {
     const visit = this.visitOf(pid);
     return {
       ...pass,
+      figure: someFigure(pid),
       lang: 'en',
       balance: this.balance(pid),
       stamps: this.db.prepare('SELECT world, place FROM stamp WHERE pass=?').all(pid),

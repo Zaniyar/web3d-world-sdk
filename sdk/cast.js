@@ -5,7 +5,9 @@
 // nothing is loaded from the other world, and the world decides with "visitors" how much of it appears.
 import { covers } from './area.js';
 import { dirOf } from './geo.js';
-import { seatAt, sizeOf } from './models.js';
+import { seatAt, sizeOf, STAR } from './models.js';
+import { HIT, LAND, moveOf } from './moves.js';
+import { Play } from './play.js';
 
 /** all: people and neutral vehicles · people: people, with a small sign when they drive · own: only vehicles you give a model for · none: nobody from other worlds */
 export const VISITORS = ['all', 'people', 'own', 'none'];
@@ -43,6 +45,8 @@ export class Cast {
     this.tags = document.createElement('div');
     this.tags.style.cssText = 'position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:40';
     document.body.append(this.tags);
+    this.play = new Play(this);
+    this.shapes = []; // games on foot: what to draw in this frame
     this.hooks = [
       ['passages', (m) => this.passed(m.list)],
       ['rift', (m) => this.torn(m.at)],
@@ -65,6 +69,23 @@ export class Cast {
         (m) => {
           const q = this.people.get(m.id);
           if (q) q.wave = performance.now() + 2600;
+        }
+      ],
+      [
+        'jump',
+        (m) => {
+          const q = this.people.get(m.id);
+          if (q) q.jumped = performance.now();
+        }
+      ],
+      [
+        'slap',
+        (m) => {
+          const t = performance.now(),
+            a = this.people.get(m.id),
+            b = this.people.get(m.to);
+          if (a) a.slapped = t;
+          if (b) b.hit = t + LAND;
         }
       ],
       [
@@ -236,8 +257,17 @@ export class Cast {
           })
         );
       // From another world we know the height above its ground, not the absolute height.
+      if (!!p.duck !== !!q.ducked) {
+        if (p.duck) q.ducked = performance.now();
+        else {
+          q.ducked = 0;
+          q.rose = performance.now();
+        }
+      }
       Object.assign(q, {
         hue: p.hue,
+        figure: typeof p.figure === 'string' ? p.figure : null,
+        body: q.body?.id === p.wears?.body?.id ? q.body : (p.wears?.body ?? null),
         lost: !!p.lost,
         mode: p.mode,
         foreign,
@@ -368,7 +398,7 @@ export class Cast {
         d = Math.hypot(dx, dz) / S,
         side = Math.sign(dx * p.nx + dz * p.nz);
       if (d > 2.6) p.armed = true;
-      if (p.open && p.armed && p.was && side !== p.was && d < 1.7 && !jump && !gone) {
+      if (p.open && p.armed && p.was && side !== p.was && d < 1.7 && !jump && !gone && !this.play.busy) {
         p.armed = false;
         gone = true;
         this.link.passage(p.id);
@@ -517,17 +547,45 @@ export class Cast {
         !gone
       ) {
         p.armed = false;
-        link.portal();
+        if (!this.play.busy) link.portal(); /* nobody is asked where to travel in the middle of a round */
       }
       p.side = side || p.side;
     }
+    for (const q of this.people.values()) q.move = moveOf(q, now);
+    this.shapes = this.play.step(dt, me, now);
+    const mine = link.moves?.me;
+    if (mine?.hit) this.stars('me', me, now - mine.hit, now);
+    for (const q of this.people.values()) if (q.hit && !q.away) this.stars(q.id, q, now - q.hit, now);
     return now;
+  }
+  /** Three stars around the head of whoever was slapped. */
+  stars(id, p, age, now) {
+    if (age < 0 || age > HIT) return;
+    const { S } = this,
+      a = Math.min(1, age / 120, (HIT - age) / 350),
+      y = (Number.isFinite(p.y) ? p.y : this.ground(p.x, p.z, 0)) + (p.sit ? 1.15 : 1.95) * S;
+    for (let i = 0; i < 3; i++) {
+      const u = (calm?.matches ? 0 : now / 260) + (i * 2 * Math.PI) / 3;
+      this.shapes.push({
+        key: `star:${id}:${i}`,
+        shape: STAR,
+        x: p.x + Math.sin(u) * 0.34 * S,
+        y: y + Math.sin(u * 2 + i) * 0.04 * S,
+        z: p.z + Math.cos(u) * 0.34 * S,
+        yaw: u,
+        pitch: 0,
+        s: [0.09, 0.09, 0.09],
+        color: [1, 0.93, 0.55],
+        a
+      });
+    }
   }
   dispose() {
     removeEventListener('click', this.tap);
     clearTimeout(this.quiet);
     for (const [n, f] of this.hooks) this.link.off(n, f);
     this.unrace();
+    this.play.dispose();
     this.tags.remove();
     this.people.clear();
     this.rides.clear();
