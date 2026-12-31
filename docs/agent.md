@@ -495,7 +495,20 @@ if (link.pad.on) {
 }
 ```
 
-After `show()` the phone presses no keys any more, so read everything you need from `link.pad`. The buttons for jump, duck and slap appear by themselves if you use `createMoves()`.
+After `show()` the phone presses no keys any more, except for the action button, so read everything else from `link.pad`. The buttons for jump, duck and slap appear by themselves if you use `createMoves()`.
+
+**The action button** follows what is within reach. Next to a car from `link.thing()` it says "Get in", inside "Get out", next to a bench "Sit down", in the visitor's language. It presses `connect.keys.enter`, or `F`, so a world with shared vehicles needs no extra code. You can give a thing its own word, and add actions for anything else:
+
+```js
+link.thing('ferry', { /* ... */ use: { label: { en: 'Board', de: 'An Bord' }, out: 'Go ashore', reach: 4, key: 'KeyE' } });
+const off = link.action('gate', {              // off() removes it again
+  at: { x: 4, z: -2 }, reach: 3,
+  label: () => (open ? 'Close' : 'Open'),
+  run: () => toggle()
+});
+```
+
+`reach` is in metres from the outside of the thing, 3 if you leave it out. A label has up to 12 letters. If you show a button with the id `use` yourself, it stays, and the SDK adds none for things with seats.
 
 ### VR headsets (beta)
 

@@ -121,27 +121,26 @@ connect().then((link) => {
   moves = createMoves(link, { can: () => taxi?.seat == null && !race.on && !vr.on });
   // Clock: the tram is a function of time, so it is in the same place for everyone.
   time = () => link.time() ?? performance.now() / 1000;
-  // Phone as a controller: the visitor scans a code and steers with a finely graded stick. Without these lines it would press W, A, S, D and F.
+  // Phone as a controller: the visitor scans a code and steers with a finely graded stick. Without this line it would press W, A, S and D.
+  // The button to get in and out appears next to the car on its own and presses F.
   if (!NIGHT) {
     pad = link.pad;
-    pad.show({
-      left: 'stick',
-      buttons: [
-        { id: 'board', label: 'Get in' },
-        { id: 'lamp', label: 'Lamp' }
-      ]
-    });
-    pad.hear((what, id) => {
-      if (what === 'down') {
-        if (id === 'board') board();
-        if (id === 'lamp') toggle();
-      }
-    });
+    pad.show({ left: 'stick' });
   }
   // Things: the lamp belongs to everyone. Press E and it switches for all.
   const light = link.shared('lampe', false);
   light.on((on) => bulb.material.color.set(on ? 0xffd27a : 0x3a4046));
   toggle = () => light.update((on) => !on);
+  // Anything else to do at a place gets its button like this: next to the lamp the phone shows what a press will do.
+  if (!NIGHT)
+    link.action('lamp', {
+      at: { x: 0, z: -13.4 },
+      label: () =>
+        light.value
+          ? { en: 'Light off', de: 'Licht aus', ku: 'Vemirîne' }
+          : { en: 'Light on', de: 'Licht an', ku: 'Vêxe' },
+      run: () => toggle()
+    });
   // Vehicles: described once, then everyone can get in. The server gives each seat to one person only and passes on where the driver goes.
   // In the versions next door the SDK draws a neutral car in its place. Press F to get in and out.
   if (!NIGHT) {

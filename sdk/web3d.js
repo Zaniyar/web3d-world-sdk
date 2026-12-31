@@ -166,11 +166,12 @@ class Link {
     const key = this.cfg.id + '/' + id;
     let t = this.rides.get(key);
     if (!t) this.rides.set(key, (t = new Thing(this, this.cfg.id, id)));
-    if (what) {
-      t.declare(what);
-      this.pad.lay();
-    }
+    if (what) t.declare(what);
     return t;
+  }
+  /** 5. Anything to do at a place: the phone as a controller shows a button for it within reach. See action.js. */
+  action(id, what) {
+    return this.pad.actions.add(id, what);
   }
   /** Everything on the move around here, including what people drive in other versions of this place. thing.foreign says which. */
   movers() {
@@ -257,6 +258,7 @@ class Link {
       this.pad.take(m);
       return;
     }
+    if (m.type === 'offer') this.pad.actions.offer = m.id ? { world: m.world, id: m.id } : null; // someone next door would take you along
     if (m.type === 'pass') this.pass = m.pass;
     if (m.type === 'corner') this.setCorner(m.w, m.h);
     if (m.type === 'peers') this.peers = m.peers;
