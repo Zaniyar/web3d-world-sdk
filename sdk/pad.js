@@ -39,6 +39,7 @@ export class Pad {
     this.pressed = new Set();
     this.fns = new Set();
     this.shown = [];
+    this.adds = new Map();
     this.more = [];
     this.told = '';
     this.spots = [];
@@ -87,9 +88,10 @@ export class Pad {
       }
     };
   }
-  /** Buttons that go with any stick, in front of your own: createMoves() uses it. An id your layout already has stays yours. */
-  add(buttons) {
-    this.more = buttons;
+  /** Buttons that go with any stick, in front of your own: createMoves() and createHands() use it. An id your layout already has stays yours. */
+  add(buttons, who = 'moves') {
+    this.adds.set(who, buttons);
+    this.more = [...this.adds.values()].flat();
     this.lay();
   }
   /** A short shake, where the phone can do it (Android). */

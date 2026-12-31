@@ -6,6 +6,7 @@ import { Cast } from './cast.js';
 import { createPassages } from './passage.js';
 import { lookFor, puppet, Rack } from './avatar.js';
 import { describeFigure, dress, partOf } from './figure.js';
+import { carrier, fit, gripAt, lift, over } from './hands.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 /**
@@ -21,6 +22,8 @@ import { BODY, FAR, joints, model, ring } from './models.js';
  *                       slap: 0 to 1 while they swing the right arm. Jumping and swaying are done for you.
  *                       lost: their connection is gone, their name shows a sign for it; draw them fainter if you can.
  *                       sit: null or 'car', 'bike', 'horse', 'seat'. Without update() we draw our figure while someone sits. Return null for ours.
+ *                       held: what they have in their hands, [{ id, side, up, open }], see hands.js. Return hands: { left, right } as well, two nodes that sit in the fists
+ *                       with the thumb side towards +y, and we put it there. Without them it hovers beside the figure or stays away, as the thing itself says.
  *                       figure: what they chose in their passport, as words and colours, see describeFigure() in figure.js, or null. Called again when they change it.
  *                       Name, voice ring, place and direction stay with the SDK.
  * @param opts.avatars   false: people who brought an avatar of their own appear as our simple figure, for example because of your style
@@ -140,9 +143,15 @@ export function createPresence(
     f.doll = puppet(THREE, l, basic({ color: new THREE.Color(1, 1, 1) }));
     f.doll.of = x;
     f.doll.show = 1;
+    f.doll.look = l.geometry;
     f.g.add(f.doll.object);
   }
+  const things = carrier({ THREE, basic }),
+    own = { bag: new Map(), left: null, right: null },
+    bags = new WeakMap(),
+    bagOf = (f) => bags.get(f) ?? bags.set(f, new Map()).get(f); // things in the hand, see hands.js
   const drop = (f) => {
+    things.strip(bagOf(f));
     undress(f);
     put(f.code);
     if (f.own) {
@@ -226,6 +235,10 @@ export function createPresence(
     count: () => cast.people.size,
     placePortal: (...a) => cast.placePortal(...a),
     portalAt: () => cast.portal && { x: cast.portal.x, z: cast.portal.z },
+    /** You draw the visitor's own figure? Name the nodes in its fists, thumb side towards +y, then it holds the same things as everyone else sees. See hands.js. */
+    carry({ left = null, right = null } = {}) {
+      Object.assign(own, { left, right });
+    },
     /** Call once per frame. me: { x, y, z } */
     update(dt, me) {
       const now = cast.step(dt, me),
@@ -287,7 +300,8 @@ export function createPresence(
                   lost: q.lost,
                   slap: q.move.w,
                   hit: q.move.sway,
-                  duck: q.move.low
+                  duck: q.move.low,
+                  held: (q.held ?? []).map((h) => ({ id: h.held.id, side: h.side, up: h.up, open: h.open }))
                 },
                 dt
               );
@@ -297,7 +311,13 @@ export function createPresence(
               f.own = null;
             }
         }
-        if ((f.near.visible || f.doll) && f.g.visible) {
+        const custom = mine && f.own,
+          body = f.doll?.of.d ?? null,
+          hs =
+            d > 45 || !f.g.visible
+              ? []
+              : (q.held ?? []).map((h) => (custom?.hands?.[h.side] ? h : fit(h, body, !!custom))).filter(Boolean);
+        if ((f.near.visible || f.doll || hs.length) && f.g.visible) {
           const js = joints({
             walk: q.walk,
             phase: q.phase,
@@ -307,6 +327,26 @@ export function createPresence(
             th: q.move.th,
             down: q.move.low
           });
+          for (const h of hs) lift(js, h);
+          if (f.doll)
+            f.doll.object.geometry = things.avatar(
+              f.doll.look,
+              body,
+              hs.find((h) => h.side)
+            );
+          else if (f.near.visible)
+            for (const [side, i] of [
+              ['left', 3],
+              ['right', 6]
+            ]) {
+              const c = f.code && closet.get(f.code),
+                g = c ? partOf(c.g, 'arm', i) : parts.arm,
+                h = hs.find((h) => h.side === side);
+              f.near.children[i].geometry = h ? things.arm(g, h) : g;
+            }
+          things.equip(bagOf(f), hs, q.hue, q.show, (h) =>
+            custom?.hands?.[h.side] ? { on: custom.hands[h.side], m: null } : { on: f.g, m: gripAt(js, h, body) }
+          );
           if (f.doll) f.doll.pose(js);
           else
             f.near.children.forEach((o, i) => {
@@ -314,9 +354,15 @@ export function createPresence(
               o.position.set(x, y, z);
               o.rotation.set(a, 0, b);
             });
-        }
-        cast.put(q.tag, ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98) * S, q.z, 160 * S)));
+        } else if (bagOf(f).size) things.equip(bagOf(f), [], 0, 1, null);
+        cast.put(
+          q.tag,
+          ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98 + over(hs)) * S, q.z, 160 * S))
+        );
       }
+      things.equip(own.bag, link.hands?.mine ?? [], link.pass?.hue ?? 0, 1, (h) =>
+        own[h.side] ? { on: own[h.side], m: null } : null
+      );
       for (const [q, f] of people)
         if (cast.people.get(q.id) !== q) {
           drop(f);
@@ -436,6 +482,8 @@ export function createPresence(
     /** Takes everything of ours out of the world again. */
     dispose() {
       for (const f of people.values()) drop(f);
+      things.strip(own.bag);
+      things.dispose();
       for (const l of looks.values()) l.dispose();
       rack.dispose();
       for (const f of [...rides.values(), ...bits.values(), door, gate]) if (f) free(f.g, f.m);

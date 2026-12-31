@@ -161,7 +161,7 @@ export function writeAvatar({ at, tall, type, cut = true, marks = {}, position, 
 }
 
 /** Turn about x, then z, as in scene.js and overlay.js. */
-const turned = (a, b, [x, y, z]) => {
+export const turned = (a, b, [x, y, z]) => {
   const ca = Math.cos(a),
     sa = Math.sin(a),
     cb = Math.cos(b),

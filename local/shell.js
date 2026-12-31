@@ -281,6 +281,7 @@ async function hear(t, m) {
       return say({ t: 'drive', visit: t.visit, ...rest });
     case 'jump':
     case 'duck':
+    case 'bare':
     case 'moves':
       return say({ t: type, visit: t.visit, ...rest });
     case 'slap':

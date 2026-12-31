@@ -513,6 +513,12 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
     );
   if (k.vr !== undefined && typeof k.vr !== 'boolean')
     bad('connect.vr', 'must be true or false.', 'true if the world has its own WebXR button.');
+  if (k.voice !== undefined && k.voice !== 'own' && typeof k.voice !== 'boolean')
+    bad(
+      'connect.voice',
+      'must be false, true or "own".',
+      'false: nobody can speak or hear in this world. "own": people only hear others in this world, not those in other worlds at the same place. Leave it out for normal voice.'
+    );
   if (k.passages !== undefined && typeof k.passages !== 'boolean')
     bad(
       'connect.passages',
@@ -644,6 +650,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       level: 2,
       needs,
       vr: k.vr === true,
+      ...((k.voice === false || k.voice === 'own') && { voice: k.voice }),
       ...(k.passages === true && { passages: true }),
       can,
       ...(can.includes('drive') && { keys }),

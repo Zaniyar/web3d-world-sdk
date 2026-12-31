@@ -280,8 +280,8 @@ export function createLive({
     } else if (m.t === 'drive') {
       if (!c.hall && m.visit === c.visit.id) stood(c, c.room.drive(c.pid, m));
     } else if (m.t === 'voice') {
-      c.room.voice(c.pid, m.on === true && !!voice);
-      if (m.on && voice)
+      const on = c.room.voice(c.pid, m.on === true && !!voice);
+      if (on)
         send(c, {
           t: 'answer',
           n: m.n,
@@ -290,7 +290,7 @@ export function createLive({
           url: voice.url,
           token: ticket(voice, 'web3d-' + c.room.id, c.room.seats.get(c.pid).id, now())
         });
-      else send(c, { t: 'answer', n: m.n, ok: !m.on, error: m.on ? 'no_voice' : undefined });
+      else send(c, { t: 'answer', n: m.n, ok: !m.on, error: m.on ? (voice ? 'quiet' : 'no_voice') : undefined });
     } else if (m.t === 'block') {
       // only someone who is around you right now; the client never learns the passport numbers of others
       const o = [...c.room.seats.values()].find((s) => s.id === m.id && s.pid !== c.pid);
@@ -316,7 +316,7 @@ export function createLive({
       db.prepare('DELETE FROM block WHERE pass=?').run(c.pid);
       send(c, { t: 'answer', n: m.n, ok: true, count: all.length });
     } else if (m.t === 'wave') c.room.wave(c.pid);
-    else if (m.t === 'jump' || m.t === 'duck' || m.t === 'moves' || m.t === 'slap') {
+    else if (m.t === 'jump' || m.t === 'duck' || m.t === 'bare' || m.t === 'moves' || m.t === 'slap') {
       const ok = c.hall ? m.visit === 'hall' : m.visit === c.visit.id,
         r = ok && c.room[m.t](c.pid, m);
       if (m.n) send(c, { t: 'answer', n: m.n, ...(r || { ok: false, error: 'not_there' }) });

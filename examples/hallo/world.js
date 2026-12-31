@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { connect, dirOf } from '/_web3d/sdk/web3d.js';
 import { createPresence } from '/_web3d/sdk/scene.js';
 import { createMoves } from '/_web3d/sdk/moves.js';
+import { createHands, UMBRELLA } from '/_web3d/sdk/hands.js';
 import { createRace } from '/_web3d/sdk/race.js';
 import { createVR } from '/_web3d/sdk/vr.js';
 
@@ -49,6 +50,7 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'KeyE') toggle();
   if (e.code === 'KeyF') board();
+  if (e.code === 'KeyR') pour();
 });
 addEventListener('keyup', (e) => {
   keys[e.code] = false;
@@ -57,11 +59,14 @@ let pad = null,
   time = () => performance.now() / 1000,
   toggle = () => {},
   board = () => {},
+  pour = () => {},
+  wet = false,
   each = () => {},
   taxi = null,
   vr = null,
   race = null,
-  moves = null;
+  moves = null,
+  hands = null;
 // A car of our own. On its own page it simply stands there, with the link everyone can get in.
 const car = new THREE.Group();
 {
@@ -119,6 +124,19 @@ connect().then((link) => {
   race = createRace(link, { THREE, scene, camera: () => camera, ground: () => 0, vr });
   // Jump with Space, duck with C, slap with Q. On the phone as a controller each gets a button. Not while driving.
   moves = createMoves(link, { can: () => taxi?.seat == null && !race.on && !vr.on });
+  // Rain: R switches it for everyone. While it rains everyone holds an umbrella, in the hand that is free. It describes itself, see hands.js.
+  // It is put away to drive and comes back out afterwards. U puts it away for good.
+  const rain = link.shared('rain', false);
+  rain.on((on) => {
+    wet = !!on;
+    drops.visible = wet;
+  });
+  pour = () => rain.update((on) => !on);
+  hands = createHands(link, {
+    items: [UMBRELLA],
+    now: () => ({ rain: wet }),
+    can: () => taxi?.seat == null && !race.on && !vr.on
+  });
   // Clock: the tram is a function of time, so it is in the same place for everyone.
   time = () => link.time() ?? performance.now() / 1000;
   // Phone as a controller: the visitor scans a code and steers with a finely graded stick. Without this line it would press W, A, S and D.
@@ -232,6 +250,8 @@ connect().then((link) => {
     vr,
     race,
     moves,
+    hands,
+    rain: pour,
     get taxi() {
       return taxi;
     },
@@ -241,6 +261,30 @@ connect().then((link) => {
   link.ready();
 });
 
+// Rain as short lines that fall in a box around the camera
+const N = 1400,
+  drops = new THREE.LineSegments(
+    new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3)),
+    new THREE.LineBasicMaterial({ color: 0xdcecf5, transparent: true, opacity: 0.38, fog: false })
+  );
+drops.visible = false;
+drops.frustumCulled = false;
+scene.add(drops);
+const fall = (t) => {
+  const p = drops.geometry.attributes.position,
+    h = (i, k) => {
+      const v = Math.sin(i * 12.9898 + k * 78.233) * 43758.5453;
+      return v - Math.floor(v);
+    };
+  for (let i = 0; i < N; i++) {
+    const x = camera.position.x + (h(i, 1) - 0.5) * 36,
+      z = camera.position.z + (h(i, 2) - 0.5) * 36,
+      y = 14 - ((h(i, 3) * 14 + t * (9 + h(i, 4) * 3)) % 14);
+    p.setXYZ(i * 2, x, y, z);
+    p.setXYZ(i * 2 + 1, x + 0.02, y + 0.34, z);
+  }
+  p.needsUpdate = true;
+};
 const wheel = { v: 0 }; // speed of the car you drive
 let last = performance.now();
 renderer.setAnimationLoop((now) => {
@@ -283,6 +327,7 @@ renderer.setAnimationLoop((now) => {
     camera.lookAt(me.x, 1.6 + up, me.z);
     camera.updateMatrixWorld();
   }
+  if (wet) fall(now / 1000);
   each(dt);
   renderer.render(scene, camera);
 });

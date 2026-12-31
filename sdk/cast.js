@@ -269,6 +269,7 @@ export class Cast {
         figure: typeof p.figure === 'string' ? p.figure : null,
         body: q.body?.id === p.wears?.body?.id ? q.body : (p.wears?.body ?? null),
         lost: !!p.lost,
+        bare: !!p.bare,
         mode: p.mode,
         foreign,
         tx,
@@ -553,6 +554,7 @@ export class Cast {
     }
     for (const q of this.people.values()) q.move = moveOf(q, now);
     this.shapes = this.play.step(dt, me, now);
+    link.hands?.step(dt, [...this.people.values()]); // things in the hand, see hands.js
     const mine = link.moves?.me;
     if (mine?.hit) this.stars('me', me, now - mine.hit, now);
     for (const q of this.people.values()) if (q.hit && !q.away) this.stars(q.id, q, now - q.hit, now);

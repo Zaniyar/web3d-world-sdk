@@ -5,7 +5,7 @@
 // a server of its own or, later, in a service such as Cloudflare Durable Objects.
 import { distance } from '../sdk/geo.js';
 import { sharedRandom } from '../sdk/clock.js';
-import { hearing } from './voice.mjs';
+import { hearing, mayTalk } from './voice.mjs';
 import { packPoses } from '../sdk/wire.js';
 import { Things } from './things.mjs';
 import { courseKey } from '../sdk/course.js';
@@ -28,7 +28,8 @@ export const LIMITS = {
 };
 const isName = (s) => typeof s === 'string' && /^[\w.:\-]{1,64}$/.test(s) && s !== '__proto__';
 
-const KEYS = new WeakMap();
+const KEYS = new WeakMap(),
+  HUSH = { t: 'voice', ears: [], heard: [], quiet: true };
 /** Where people have walked, as a grid of three metres. Only the spots, never who or when, and only as long as the room exists. */
 const FLOOR = { step: 3, most: 2000 },
   cell = (lat, lon) => [
@@ -118,7 +119,8 @@ export class Room {
       here: true,
       awayAt: 0,
       slap: false,
-      duck: false
+      duck: false,
+      bare: false
     });
     if (pos) this.known(s);
     const sat = this.rides.seatOf(s);
@@ -138,6 +140,7 @@ export class Room {
       moment: this.sky(world),
       games: Object.fromEntries((this.worlds.get(world)?.games ?? []).map((g) => [g.id, this.view(world, g.id)]))
     });
+    if (this.quiet(world)) send(HUSH); // whoever comes with an open microphone from another world
     return s;
   }
   rename(pid, name, hue, figure = null, wears = null) {
@@ -303,16 +306,21 @@ export class Room {
     else if (s.seat) this.pose(pid, s.pos);
     return s.pos;
   }
+  /** Is there voice in this world at all? The lobby has no description and no such switch. */
+  quiet(world) {
+    return this.worlds.get(world)?.voice === false;
+  }
+  /** Returns whether the voice is on now. In a quiet world it never is. */
   voice(pid, on) {
     const s = this.seats.get(pid);
-    if (s?.here) {
-      s.voice = !!on;
-      if (!on && s.ears) {
-        s.ears = null;
-        s.said = null;
-        s.send({ t: 'voice', ears: [], heard: [] });
-      }
+    if (!s?.here) return false;
+    s.voice = !!on && !this.quiet(s.world);
+    if (!s.voice && s.ears) {
+      s.ears = null;
+      s.said = null;
+      s.send({ t: 'voice', ears: [], heard: [] });
     }
+    return s.voice;
   }
   wave(pid) {
     const s = this.seats.get(pid);
@@ -334,6 +342,16 @@ export class Room {
     if (!s?.here || !!s.duck === on || (on && t - (s.duckAt ?? -1e9) < 100)) return;
     s.duck = on;
     s.duckAt = t;
+    this.known(s);
+  }
+  /** Whoever wants nothing in their hand, see sdk/hands.js. Only for as long as they are here, nothing is stored. */
+  bare(pid, { on }) {
+    const s = this.seats.get(pid),
+      t = this.now();
+    on = on === true;
+    if (!s?.here || !!s.bare === on || (on && t - (s.bareAt ?? -1e9) < 100)) return;
+    s.bare = on;
+    s.bareAt = t;
     this.known(s);
   }
   /** Whether slaps are on for this person: their world has to know them, and they must not have switched them off. */
@@ -587,7 +605,14 @@ export class Room {
     }
   }
   listen() {
-    for (const [s, { ears, heard }] of hearing(this.seats.values(), this.blocked)) {
+    for (const s of this.seats.values())
+      if (s.here && s.voice && this.quiet(s.world)) {
+        this.voice(s.pid, false);
+        s.send(HUSH);
+      } // the creator switched it off while people were inside
+    for (const [s, { ears, heard }] of hearing(this.seats.values(), this.blocked, (a, b) =>
+      mayTalk((id) => this.worlds.get(id), a, b)
+    )) {
       s.ears = ears;
       const m = { t: 'voice', ears: [...ears].sort((a, b) => a - b), heard: [...heard].sort((a, b) => a - b) },
         sig = JSON.stringify(m);
@@ -625,5 +650,6 @@ const who = (s, seenIn) => ({
   wears: worn(s, seenIn),
   world: s.world,
   lost: !!s.lostAt,
-  duck: !!s.duck
+  duck: !!s.duck,
+  bare: !!s.bare
 });

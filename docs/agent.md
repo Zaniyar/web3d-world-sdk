@@ -145,6 +145,7 @@ The extras stand at the end of this page, after step 7. Read only those that fit
 | has its own multiplayer, scores, money or a loading screen | "State, money and connection" |
 | has its own characters or clothes | "Your own figures for the others", "Avatars that people bring along" |
 | should be livelier: jumping, games, a race | "Jump, duck and slap", "Games without code", "A race" |
+| has rain, lanterns, bags or other things to hold | "Things in the hand" |
 | should feel good with a phone as the controller | "The phone as a controller". It also works without. |
 | changes with the time of day or the season | "Time of day and seasons" |
 | should open in a headset, and the creator wants it | "VR headsets (beta)" |
@@ -227,6 +228,7 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
 | `connect.needs` | `["webgpu"]` only if the world does not run without it |
 | `connect.vr` | `true` if visitors can enter VR, see "VR headsets (beta)". Without it the browser refuses VR inside our page. |
+| `connect.voice` | Optional: `false` switches voice off for the whole world, `"own"` keeps it inside your world. Without it people nearby can talk, also with those in other worlds at the same place. |
 | `connect.radius` | Old form instead of `area`: a circle around the map point, 50 to 25000 metres. Use `area`. |
 | `assets` | Reserved for sharing models later. Leave it out. |
 | `listed` | `false` takes the world off the globe without deleting the file |
@@ -452,6 +454,31 @@ camera.position.y = eyes + moves.up - moves.low;
 
 `moves.up` and `moves.low` are metres, so divide by `unit` if yours is not 1. Keep sending the height of the ground to `link.pose()`, the jump travels by itself. If your world already has a jump, pass `keys: null` and call `moves.jump()` from your own code. `jump: false`, `slap: false` or `duck: false` leaves one out. If one of the keys is taken, change it: `keys: { slap: 'KeyX' }`.
 
+### Things in the hand
+
+One call lends everyone in your world an umbrella while it rains, on every figure and avatar. Load `hands.js` like the other files, and call it once after `createPresence()`:
+
+```js
+const { createHands, UMBRELLA } = await import(SDK + 'hands.js');
+const hands = createHands(link, { items: [UMBRELLA], now: () => ({ rain: raining }), can: () => !driving });
+```
+
+Work out `raining` from `link.time()` or a shared thing, so that it rains for everyone at once. The umbrella is put away in vehicles, the key U puts it away for good, and nothing is stored.
+
+A thing of your own is a glTF model that describes itself in the `extras` of a node. Load it as usual and pass `items: [gltf.scene]`:
+
+```json
+{ "web3d_held": { "v": 1, "id": "lantern", "name": { "en": "Lantern" }, "hands": ["right", "left"],
+  "grip": { "at": [0, 0.3, 0], "up": [0, 1, 0], "front": [0, 0, 1] }, "pose": "front", "when": "night", "without": "away" } }
+```
+
+- **`grip`: do not guess it, look at the model.** `at` is the middle of the closed fist in the space of the model, in metres, `up` is where the thumb points, `front` is the side that faces forward.
+- `pose` is `up` (over the head, such as an umbrella), `front` (held out) or `down` (the arm hangs, such as a bag).
+- `when` is a word that your world answers in `now()`, here `now: () => ({ night: isNight })`. Leave it out if the thing is always in the hand.
+- A description with a mistake or an unknown field is refused as a whole.
+
+If you draw the visitor's own figure yourself, call `presence.carry({ left, right })` with two nodes in its fists. Without Three.js, `overlay.js` draws only the umbrella, no models of your own. In a headset the visitor does not see the thing in their own hand yet.
+
 ### Games without code: tag and treasure hunt
 
 Tag and a treasure hunt run in any connected world. You program nothing, you only allow them, under `connect` in `web3d.json`:
@@ -601,6 +628,6 @@ Compute moving things such as trams, traffic lights and the weather from `link.t
 
 **When someone else loses the connection,** the figure turns half transparent after about 4 seconds and the name shows a sign. `createPresence()` and `createOverlay()` do this for you. On foot the person disappears after about 16 seconds. In a vehicle the seat stays reserved for 30 seconds. If you draw people yourself, use `peer.lost`; with your own figures, `update` receives `lost`. Do not remove the person yourself: they are often back at once.
 
-**Voice** runs in our page around your world. You build nothing for it and do not need the microphone.
+**Voice** runs in our page around your world. You build nothing for it and do not need the microphone. If nobody should speak in your world, for example because children visit it, set `connect.voice` to `false`: our server then lets nobody speak or listen there, not even to people in other worlds at the same place. With `"own"` people hear each other only inside your world. Names and figures of other visitors stay visible either way.
 
 **If the world has its own multiplayer,** keep it on your own address and switch it off inside Web3D.World. Otherwise every visitor appears twice.

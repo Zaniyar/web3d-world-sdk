@@ -5,6 +5,7 @@
 import { Cast } from './cast.js';
 import { matrices, Rack } from './avatar.js';
 import { dress, partOf } from './figure.js';
+import { bentArm, bentAvatar, fit, gripAt, lift, over, shapeOf } from './hands.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 const VS = `#version 300 es
@@ -142,7 +143,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     gl.drawArrays(s.line ? gl.LINES : gl.TRIANGLES, 0, s.n);
   };
   /** Draws one avatar. The program is only built when somebody wears one. */
-  function dolls(x, M, VP, js, a) {
+  function dolls(x, M, VP, js, a, h = null) {
     if (!doll) {
       const pr = gl.createProgram();
       make(gl.VERTEX_SHADER, VA, pr);
@@ -191,8 +192,32 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(112) }));
+      doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(112), bent: new Map() }));
     }
+    const other = h && bentAvatar(x.d, h);
+    let vao = l.vao;
+    if (other) {
+      vao = l.bent.get(other);
+      if (!vao) {
+        l.bent.set(other, (vao = gl.createVertexArray()));
+        gl.bindVertexArray(vao);
+        const b = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, other, gl.STATIC_DRAW);
+        [
+          [b, 3, gl.SHORT, true, 8],
+          [l.bufs[1], 2, gl.UNSIGNED_SHORT, true, 4],
+          [l.bufs[2], 4, gl.UNSIGNED_BYTE, false, 4],
+          [l.bufs[3], 3, gl.UNSIGNED_BYTE, true, 4]
+        ].forEach(([buf, n, type, norm, step], i) => {
+          gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+          gl.enableVertexAttribArray(i);
+          gl.vertexAttribPointer(i, n, type, norm, step, 0);
+        });
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, l.bufs[4]);
+        l.bufs.push(b);
+      }
+    } // the same avatar with an arm bent for what it holds
     gl.useProgram(doll.pr);
     gl.uniformMatrix4fv(doll.at.VP, false, VP);
     gl.uniformMatrix4fv(doll.at.M, false, M);
@@ -200,7 +225,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     gl.uniform1f(doll.at.a, a);
     gl.uniform1f(doll.at.cut, x.d.cut ? 0.5 : 0);
     gl.bindTexture(gl.TEXTURE_2D, l.map);
-    gl.bindVertexArray(l.vao);
+    gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, x.d.t * 3, gl.UNSIGNED_SHORT, 0);
     gl.useProgram(prog);
     return true;
@@ -251,7 +276,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
   }
   let clear = true,
     kept = new Set();
-  const drawn = { people: 0, rides: 0, avatars: 0 };
+  const drawn = { people: 0, rides: 0, avatars: 0, held: 0 };
   return {
     canvas,
     cast,
@@ -264,7 +289,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
         [eye, VP] = look();
-      drawn.people = drawn.rides = drawn.avatars = 0;
+      drawn.people = drawn.rides = drawn.avatars = drawn.held = 0;
       const screen = (x, y, z, far) => {
         const p = [x - eye[0], y - eye[1], z - eye[2]],
           w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15];
@@ -274,7 +299,10 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         return Math.abs(u) > 1.1 || Math.abs(v) > 1.1 ? [null] : [(u + 1) / 2, (1 - v) / 2];
       };
       for (const q of cast.people.values())
-        cast.put(q.tag, ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98) * S, q.z, 160 * S)));
+        cast.put(
+          q.tag,
+          ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98 + over(q.held ?? [])) * S, q.z, 160 * S))
+        );
       for (const r of cast.rides.values()) cast.mark(r, ...screen(r.x, r.y + 0.8 * S, r.z, 60 * S));
       cast.dots((x, y, z) => {
         const p = [x - eye[0], y - eye[1], z - eye[2]];
@@ -352,6 +380,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         for (const [x, l] of doll.looks)
           if (x.gone) {
             gl.deleteVertexArray(l.vao);
+            for (const v of l.bent.values()) gl.deleteVertexArray(v);
             for (const b of l.bufs) gl.deleteBuffer(b);
             gl.deleteTexture(l.map);
             doll.looks.delete(x);
@@ -379,15 +408,41 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
                   th: q.move.th,
                   down: q.move.low
                 }),
-          x = js && avatars ? rack.of(q) : null;
-        if (x && dolls(x, M, VP, js, q.show)) {
+          x = js && avatars ? rack.of(q) : null,
+          hs = !js || d > 45 ? [] : (q.held ?? []).map((h) => fit(h, x?.d)).filter(Boolean);
+        for (const h of hs) lift(js, h);
+        for (const h of hs)
+          if (h.up > 0.05)
+            for (const { d, rgb } of shapeOf(h.held, h.open, q.hue)) {
+              worn.add(d.tri);
+              draw(shape(d), mul(M, gripAt(js, h, x?.d)), rgb, q.show);
+              drawn.held++;
+            }
+        if (
+          x &&
+          dolls(
+            x,
+            M,
+            VP,
+            js,
+            q.show,
+            hs.find((h) => h.side)
+          )
+        ) {
           drawn.avatars++;
           continue;
         }
         if (!js) draw(shape(own ? own.far : FAR), M, rgb, q.show);
         else
-          for (const [i, [part, ...j]] of js.entries())
-            draw(shape(own ? partOf(own, part, i) : BODY[part]), mul(M, limb(...j)), rgb, q.show);
+          for (const [i, [part, ...j]] of js.entries()) {
+            const h = part === 'arm' && hs.find((h) => h.side === (i > 3 ? 'right' : 'left'));
+            let b = own ? partOf(own, part, i) : BODY[part];
+            if (h) {
+              b = bentArm(b, h);
+              worn.add(b.tri);
+            }
+            draw(shape(b), mul(M, limb(...j)), rgb, q.show);
+          }
       }
       for (const k of kept)
         if (!worn.has(k)) {
