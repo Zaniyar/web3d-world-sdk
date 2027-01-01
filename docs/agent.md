@@ -128,7 +128,7 @@ Many visitors come by phone. Follow every `resize` event with the canvas and the
 
 The Web3D.World display floats over the top of the window. Move your own controls below `var(--web3d-top)`, which the SDK sets on the page.
 
-A round button for time, season and style can float in the **bottom right corner**, over your world. Whatever lies under it cannot be clicked or tapped. The SDK sets `--web3d-corner-w` and `--web3d-corner-h` to the width and height of that corner, about 110 to 130 pixels, and to 0 while the button is not there. Keep your own buttons out of it, above all "Get in" on a phone:
+A round button for time, season and style can float in the **bottom right corner**, over your world. Whatever lies under it cannot be clicked or tapped. The SDK sets `--web3d-corner-w` and `--web3d-corner-h` to the width and height of that corner, about 110 to 130 pixels, and to 0 while nothing is there. Where another world covers the spot a visitor stands on, small round pictures of those worlds appear around the button, and one tap switches to that world on the same spot. The corner then grows to about 190 pixels, so read the two values live and do not copy them. Keep your own buttons out of it, above all "Get in" on a phone:
 
 ```css
 .my-button { position: fixed; right: 20px; bottom: calc(20px + var(--web3d-corner-h, 0px)); }
