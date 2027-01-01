@@ -137,6 +137,15 @@ try {
   for (const p of [c, d]) await p.world.waitForFunction(() => window.peers.length === 1, null, { timeout: 20000 });
   assert.equal(await c.page.locator('#done li.yes').count(), 5, 'everything but the portal is ticked');
   console.log('ok  a world on its own address connects to the local server');
+  const street = await (await browser.newContext()).newPage();
+  street.on('pageerror', (e) => errors.push(String(e)));
+  street.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  await street.goto(`${app.origin}/examples/ads/?ads`);
+  await street.waitForFunction(() => window.street?.ads, null, { timeout: 60000 });
+  if (process.env.SHOT) await street.screenshot({ path: process.env.SHOT });
+  console.log('ok  the street for advertising runs');
   assert.deepEqual(errors, []);
   console.log('ok  no errors in the console');
 } finally {

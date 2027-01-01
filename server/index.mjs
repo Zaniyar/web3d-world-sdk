@@ -83,6 +83,20 @@ export async function start({
     if (p === '/healthz') return json(res, 200, { ok: true });
     if (p.startsWith('/api/')) return api(req, res, p.slice(5));
     if (req.method !== 'GET' && req.method !== 'HEAD') return void res.writeHead(405).end();
+    if (p === '/favicon.ico') return void res.writeHead(204).end();
+    // A page of its own, not a connected world: the street to try surfaces for advertising on.
+    for (const [at, dir] of [
+      ['/examples/ads/', 'examples/ads'],
+      ['/three/', 'node_modules/three']
+    ]) {
+      if (!p.startsWith(at)) continue;
+      const f = resolveIn(path.join(HOME, dir), p.slice(at.length) || 'index.html');
+      return f
+        ? sendFile(req, res, f, {
+            'content-security-policy': "frame-ancestors 'none'; object-src 'none'; base-uri 'none'"
+          })
+        : void res.writeHead(404).end();
+    }
     // The SDK may be loaded from any page, as on web3d.world.
     const sdk = p.startsWith('/sdk/v1/'),
       file = sdk

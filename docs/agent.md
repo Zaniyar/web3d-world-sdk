@@ -151,6 +151,7 @@ The extras stand at the end of this page, after step 7. Read only those that fit
 | should feel good with a phone as the controller | "The phone as a controller". It also works without. |
 | changes with the time of day or the season | "Time of day and seasons" |
 | should open in a headset, and the creator wants it | "VR headsets (beta)" |
+| should carry advertising, and the creator asked for it | "Surfaces for advertising (trial)" |
 
 None of them is needed to pass the check. The first version may well do without.
 
@@ -702,6 +703,41 @@ link.on('moment', ({ hour, month }) => {   // hour 0 to 24, month 1 to 12, null:
 The event arrives up to 60 times a second while someone turns the ring. Store the values and let the sky follow smoothly in your render loop. Do not rebuild anything heavy there, such as shadows, textures or snow.
 
 This changes only the look. `link.time()` stays the clock for trams, games and everything else that has to agree.
+
+### Surfaces for advertising (trial)
+
+**Only if the creator asks for it.** Advertising hangs in the world itself, on a wall, a board, a screen or a tram, never across the picture, and only on surfaces the creator has chosen. Without a picture for it a surface looks as it always did.
+
+What works today: finding and marking surfaces, samples, and pictures the creator puts there. What is planned: sponsors through Web3D.World. There are none yet and nobody is paid, so promise the creator no income. It needs Three.js.
+
+**1. Find surfaces.** Load `surfaces.js` like the other files, for building only, and call it once when the whole world stands:
+
+```js
+const { pickSurfaces } = await import(SDK + 'surfaces.js');
+pickSurfaces({ THREE, scene, camera: () => camera, canvas: renderer.domElement, unit: 1 }); // unit: as in connect.map
+```
+
+Numbered frames appear on boards, screens, vehicles and free walls. The creator taps the ones they want, or any other wall to add one, and presses Copy. Without a creator at the screen, `findSurfaces({ THREE, scene, unit })` returns the same list in `spots`. Look at every suggestion yourself: a window that is only painted on a texture counts as wall. Objects it cannot look into, such as instanced ones, are in `skipped`. Then take the tool out again.
+
+**2. Mark them.** Put the copied list into the code of the world:
+
+```js
+const { createAds } = await import(SDK + 'ads.js');
+const spots = [
+  { id: 'corner-screen', kind: 'screen', at: [11.1, 6.4, 1], out: [-1, 0, 0], size: [5.8, 3.2] },
+  { id: 'tram-side', kind: 'vehicle', at: [1.25, 1.15, 0], out: [1, 0, 0], size: [9, 1.15], on: 'tram' }
+];
+const ads = createAds({ THREE, scene, spots, unit: 1, ads: {
+  'corner-screen': { image: 'ads/bakery.webp', by: 'Bakery Example' }
+} });
+```
+
+- `at` is the middle, `out` where the surface faces, `size` width and height, all in units of the scene. With `on`, the object or its name that the surface moves with, `at` and `out` are in the coordinates of that object. Create it once that object exists.
+- `ads.preview('tram-side')` hangs up a sample, `ads.set(id, { image, by })` a picture, `ads.set(id, null)` takes it down.
+- Every picture gets a line with "Ad" and the name in `by`. Pass `label` for another language, and do not cover the line.
+- Pictures lie next to the world. Files from other addresses are refused, because the advertiser would then learn who visits. Add no tracking of your own.
+- The advertisement must suit the `age` of the world, and the creator answers for what it shows.
+- If the world has its own shaders, pass `material: (map, kind) => ...`.
 
 ### State, money and connection
 

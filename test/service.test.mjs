@@ -169,7 +169,15 @@ test('strangers: other sites, wrong tokens and paths outside get nothing', async
         r(s.statusCode);
       })
     );
-  for (const path of ['/../package.json', '/%2e%2e/package.json', '/sdk/v1/..%2f..%2fpackage.json', '/%zz'])
+  for (const path of [
+    '/../package.json',
+    '/%2e%2e/package.json',
+    '/sdk/v1/..%2f..%2fpackage.json',
+    '/%zz',
+    '/three/../ws/package.json',
+    '/three/%2e%2e/ws/package.json',
+    '/examples/ads/%2e%2e/hallo/world.json'
+  ])
     assert.equal(await raw(path), 404, path);
   const ws = new WebSocket(app.origin.replace('http', 'ws') + '/live', { headers: { origin: 'http://evil.example' } });
   await assert.rejects(

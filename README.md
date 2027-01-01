@@ -101,14 +101,14 @@ Change the SDK address back before you publish. Then [submit your world](https:/
 
 | Folder | Content |
 |---|---|
-| `sdk/` | Runs inside the worlds, without a build step and without dependencies. `web3d.js` is the link, `scene.js` draws travellers and portal with your Three.js, `overlay.js` without any engine. `vr.js` adds VR to Three.js worlds, `race.js` a race across versions of a place, `play.js` the games on foot, `moves.js` jumping and ducking, `figure.js` and `avatar.js` what people look like, `item.js`, `worn.js` and `hands.js` what they wear and hold, `action.js` what a visitor can do right here, `pad.js` the phone as a controller (the page to scan is part of web3d.world, not of this repository). |
+| `sdk/` | Runs inside the worlds, without a build step and without dependencies. `web3d.js` is the link, `scene.js` draws travellers and portal with your Three.js, `overlay.js` without any engine. `vr.js` adds VR to Three.js worlds, `race.js` a race across versions of a place, `play.js` the games on foot, `moves.js` jumping and ducking, `figure.js` and `avatar.js` what people look like, `item.js`, `worn.js` and `hands.js` what they wear and hold, `surfaces.js` and `ads.js` surfaces for advertising (trial), `action.js` what a visitor can do right here, `pad.js` the phone as a controller (the page to scan is part of web3d.world, not of this repository). |
 | `docs/agent.md` | The guide and the format of `web3d.json` |
 | `server/manifest.mjs` | Checks `web3d.json` |
 | `server/room.mjs`, `things.mjs`, `games/` | A room for up to 50 people: positions, shared values, vehicles, games. Knows neither network nor database. |
 | `server/live.mjs` | Connections, and who gets into which room |
 | `server/voice.mjs` | Who hears whom, and access tokens for a [LiveKit](https://livekit.io) server |
 | `server/index.mjs`, `server/passport.mjs`, `local/` | A small server, passport and travel page for trying things out |
-| `examples/` | One square in Reykjavík, built in three ways |
+| `examples/` | One square in Reykjavík, built in three ways. `ads` is a street to try surfaces for advertising on: http://localhost:4300/examples/ads/?pick finds them, `?ads` shows samples. |
 
 **Not included:** the website web3d.world with its globe, the passport service behind it, and the intake that tests and approves worlds.
 
