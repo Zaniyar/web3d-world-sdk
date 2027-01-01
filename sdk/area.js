@@ -2,7 +2,12 @@
 // Copyright 2026 Zaniyar Jahany
 // The part of the Earth a world covers. The same code runs on the server, on our pages and in the tests.
 // Stored as a list of polygons, each a list of closed rings of [lon, lat]: the outline first, then its holes. This is GeoJSON's MultiPolygon.
-export const AREA = { points: 500, reach: 25000, least: 400 };
+// reach: metres from the map point, for a city and for worlds that describe their map with connect.map.points (sdk/grid.js), such as a whole country.
+export const AREA = { points: 500, reach: 25000, far: 2500000, least: 400 };
+/** Degrees of latitude, about 130 km. Whatever is larger than a metropolitan region counts as a wide world. */
+export const SPAN = 1.2;
+export const isWide = (b) =>
+  !!b && (b.north - b.south > SPAN || (b.east - b.west) * cosOf((b.north + b.south) / 2) > SPAN);
 const K = 111320,
   cosOf = (lat) => Math.cos((lat * Math.PI) / 180);
 
@@ -35,13 +40,15 @@ export function boundsOf(area) {
     }
   return b;
 }
+// Measured on a map where every area has its true size, so that it also holds for a country
+const up = (lat) => (Math.sin((lat * Math.PI) / 180) * 180) / Math.PI;
 const ringSize = (r) => {
-  const [x0, y0] = r[0],
-    c = cosOf(y0) * K;
+  const [x0, y] = r[0],
+    y0 = up(y);
   let s = 0;
   for (let i = 0; i < r.length - 1; i++)
-    s += (r[i][0] - x0) * c * (r[i + 1][1] - y0) * K - (r[i + 1][0] - x0) * c * (r[i][1] - y0) * K;
-  return Math.abs(s / 2);
+    s += (r[i][0] - x0) * (up(r[i + 1][1]) - y0) - (r[i + 1][0] - x0) * (up(r[i][1]) - y0);
+  return Math.abs(s / 2) * K * K;
 };
 /** Square metres. */
 export const sizeOf = (area) =>

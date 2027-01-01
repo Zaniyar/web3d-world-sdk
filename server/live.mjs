@@ -3,7 +3,7 @@
 // Connections and rooms: checks who is there, puts people into a room and passes messages on. Everything shared lives in room.mjs.
 import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
-import { covers } from '../sdk/area.js';
+import { covers, isWide, SPAN } from '../sdk/area.js';
 import { distance, heading } from '../sdk/geo.js';
 import { MODES } from '../sdk/wire.js';
 import { Best } from './best.mjs';
@@ -30,7 +30,9 @@ const HALL = '@hall',
   WIDE = 24 * METRE,
   SOUTH = 29 * METRE,
   NORTH = 17 * METRE;
-const SPAN = 1.2; // degrees wide, about 130 km
+// A world larger than a metropolitan region, such as a whole country. Who stands in a city there shares the room with the worlds of that city. EDGE: degrees somebody may step out of it before they change rooms again.
+const EDGE = 0.02,
+  CHANGE = 3000;
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 /** Worlds whose areas overlap share their rooms: people standing in two different New Yorks meet each other. */
 export function regions(worlds) {
@@ -46,12 +48,33 @@ export function regions(worlds) {
           west: Math.min(a.west, b.west),
           east: Math.max(a.east, b.east)
         })),
-    fits = (b) =>
-      b.north - b.south <= SPAN && (b.east - b.west) * Math.cos(((b.north + b.south) * Math.PI) / 360) <= SPAN;
+    fits = (b) => !isWide(b);
+  const size = (b) => (b.north - b.south) * (b.east - b.west),
+    most = (a, b) =>
+      size({
+        south: Math.max(a.south, b.south),
+        north: Math.min(a.north, b.north),
+        west: Math.max(a.west, b.west),
+        east: Math.min(a.east, b.east)
+      }) >
+      Math.min(size(a), size(b)) / 2;
   const members = (r) => [...of].filter(([, v]) => v === r).map(([k]) => k);
+  for (const w of worlds.values())
+    if (isWide(w.bounds)) {
+      // two versions of the same country belong together, a country and a city do not
+      const o = [...of.keys()].find(
+        (id) => hit(w.bounds, worlds.get(id).bounds) && most(w.bounds, worlds.get(id).bounds)
+      );
+      of.set(w.id, o ? of.get(o) : w.id);
+    }
   for (const w of worlds.values()) {
+    if (isWide(w.bounds)) continue;
     const near = [
-      ...new Set([...of.keys()].filter((id) => hit(w.bounds, worlds.get(id).bounds)).map((id) => of.get(id)))
+      ...new Set(
+        [...of.keys()]
+          .filter((id) => !isWide(worlds.get(id).bounds) && hit(w.bounds, worlds.get(id).bounds))
+          .map((id) => of.get(id))
+      )
     ];
     let r = null;
     of.set(w.id, w.id);
@@ -83,7 +106,8 @@ export function createLive({
   reported = () => {},
   edition = ''
 }) {
-  let region = regions(worlds);
+  let region = regions(worlds),
+    cities = null;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 }),
     all = new Set(),
     byPass = new Map(),
@@ -97,6 +121,21 @@ export function createLive({
     for (const r of rooms.values()) r.cast(world, m);
   });
   const best = new Best(db, now);
+  // In a wide world people change rooms on the way. Clock and random numbers stay the same everywhere in it, otherwise trams would jump.
+  db.exec('CREATE TABLE IF NOT EXISTS epoch(world TEXT PRIMARY KEY, since INTEGER NOT NULL, seed INTEGER NOT NULL)');
+  const epoch = (world) => {
+    if (!isWide(worlds.get(world)?.bounds)) return null;
+    const e = db.prepare('SELECT since, seed FROM epoch WHERE world=?').get(world);
+    if (
+      e &&
+      (now() - e.since < 3600000 ||
+        [...rooms.values()].some((r) => [...r.seats.values()].some((s) => s.world === world)))
+    )
+      return { since: e.since, seed: e.seed };
+    const fresh = { since: now(), seed: crypto.randomInt(2 ** 31) };
+    db.prepare('INSERT OR REPLACE INTO epoch VALUES(?,?,?)').run(world, fresh.since, fresh.seed);
+    return fresh; // nobody there: it starts anew, as rooms do
+  };
   const passages = (passports.passages = new Passages({
     db,
     now,
@@ -133,6 +172,7 @@ export function createLive({
       inside,
       kept,
       best: (key) => best.of(key),
+      epoch,
       saved
     });
     rooms.set(id, r);
@@ -355,6 +395,7 @@ export function createLive({
     if (!pos || !w) return;
     c.pos = pos;
     rift(c);
+    if (isWide(w.bounds)) move(c, w.id, pos);
     if (pos.mode !== 'fly') {
       const p = c.trail.at(-1);
       if (!p || distance(p.lat, p.lon, pos.lat, pos.lon) >= 2) {
@@ -414,8 +455,62 @@ export function createLive({
       [...rooms.values()].filter((x) => x.area === area && x.size < people).sort((a, b) => b.size - a.size)[0]
     );
   }
-  function seat(c, world) {
-    const area = world === HALL ? HALL : region.get(world);
+  /** The cities inside wide worlds: every area of ordinary worlds with its rectangles. */
+  const inCity = (area, p, edge = 0) => {
+    cities ??= [...worlds.values()]
+      .filter((w) => w.bounds && !isWide(w.bounds))
+      .map((w) => [region.get(w.id), w.bounds]);
+    return (
+      cities.find(
+        ([a, b]) =>
+          (area === null || a === area) &&
+          p.lat >= b.south - edge &&
+          p.lat <= b.north + edge &&
+          p.lon >= b.west - edge &&
+          p.lon <= b.east + edge
+      )?.[0] ?? null
+    );
+  };
+  /** Which area somebody belongs to. Only in a wide world does that depend on where they stand. was: the area they are in now. */
+  const areaOf = (world, p = null, was = null) =>
+    world === HALL
+      ? HALL
+      : !p || !isWide(worlds.get(world)?.bounds)
+        ? region.get(world)
+        : (was && inCity(was, p, EDGE)) || inCity(null, p) || region.get(world);
+  /** On the way through a wide world: into the room of the city ahead, or out of it. Nobody is torn out of a vehicle or a game, and the vehicle next to them comes along. */
+  function move(c, world, pos) {
+    const t = now(),
+      old = c.room,
+      s = old?.seats.get(c.pid);
+    if (!s || t - (c.movedAt ?? -1e9) < CHANGE) return;
+    const area = areaOf(world, pos, old.area);
+    if (area === old.area) return;
+    c.movedAt = t;
+    if (old.busy(c.pid)) return;
+    const things = old.rides.beside(s),
+      seen = [...s.seen.keys()];
+    if (seen.length) send(c, { t: 'bye', ids: seen });
+    const next = (c.room = seat(c, world, pos));
+    next.rides.bring(things);
+    join(c, c.pid, world);
+    next.pose(c.pid, pos);
+  }
+  const join = (c, pid, world) => {
+    const p = passports.view(pid);
+    c.room.join(pid, {
+      name: p.name,
+      hue: p.hue,
+      figure: p.figure,
+      wears: dressed(pid),
+      world,
+      send: (m) => send(c, m)
+    });
+  };
+  function seat(c, world, p = null) {
+    const wide = isWide(worlds.get(world)?.bounds),
+      back = wide && [...rooms.values()].find((x) => x.seats.get(c.pid)?.world === world && x !== c.room),
+      area = back ? back.area : areaOf(world, p, c.room?.area);
     let r = roomFor(c.pid, area);
     if (!r) {
       let n = 1;
@@ -466,15 +561,11 @@ export function createLive({
       c.room = null;
       return;
     }
-    c.room = seat(c, v.world);
-    c.room.join(pid, {
-      name: p.name,
-      hue: p.hue,
-      figure: p.figure,
-      wears: dressed(pid),
-      world: v.world,
-      send: (m) => send(c, m)
-    });
+    const at =
+      c.spot?.world === v.world ? c.spot : (worlds.get(v.world).arrivals.find((a) => a.id === p.visit.arrival) ?? null);
+    c.spot = null;
+    c.room = seat(c, v.world, at);
+    join(c, pid, v.world);
   }
   function kick(pid) {
     passages.check();
@@ -490,6 +581,7 @@ export function createLive({
   /** Worlds were added or removed. Anyone standing in a closed one is shown out. */
   function remap(closed = []) {
     region = regions(worlds);
+    cities = null;
     passages.check();
     setImmediate(tidy);
     if (!closed.length) return;
@@ -579,7 +671,14 @@ export function createLive({
   /** Straight to the others: a point where one of them has just walked, a few metres away and looking at them. The traveller names only the world, never a person. */
   function beside(pid, world) {
     const w = worlds.get(world),
-      r = w && roomFor(pid, region.get(world));
+      crowded = (x) =>
+        [...x.seats.values()].filter((s) => s.here && s.pos && s.pid !== pid && s.world === world).length;
+    if (!w) return null;
+    const r = isWide(w.bounds)
+      ? [...rooms.values()]
+          .filter((x) => x.area !== HALL && x.size < people && crowded(x))
+          .sort((a, b) => crowded(b) - crowded(a))[0]
+      : roomFor(pid, region.get(world));
     if (!r) return null;
     const all = [...r.seats.values()].filter(
         (s) => s.here && s.pos && !s.lostAt && s.pid !== pid && !blocked(pid, s.pid) && covers(w, s.pos.lat, s.pos.lon)
@@ -598,14 +697,20 @@ export function createLive({
         byPass.get(s.pid)?.trail?.findLast(fine) ??
         w.arrivals.filter((a) => far(a) <= 60).sort((a, b) => far(a) - far(b))[0] ??
         p;
-    return {
+    return landing(pid, world, {
       id: 'near',
       name: '',
       lat: spot.lat,
       lon: spot.lon,
       bearing: far(spot) < 0.5 ? p.bearing : heading(spot.lat, spot.lon, p.lat, p.lon)
-    };
+    });
   }
+  /** Remembers where somebody is about to arrive, so that in a wide world they come straight into the right room. */
+  const landing = (pid, world, at) => {
+    const c = byPass.get(pid);
+    if (c && at) c.spot = { world, lat: at.lat, lon: at.lon };
+    return at;
+  };
   const tidy = () => {
       try {
         kept.tidy(ended());
@@ -673,7 +778,7 @@ export function createLive({
       w = worlds.get(world);
     if (!w || !c?.pos || !num(p?.lat, -90, 90) || !num(p?.lon, -180, 180) || !num(p?.bearing, 0, 360)) return null;
     return covers(w, p.lat, p.lon) && distance(c.pos.lat, c.pos.lon, p.lat, p.lon) < 150
-      ? { id: 'here', name: '', lat: p.lat, lon: p.lon, bearing: p.bearing }
+      ? landing(pid, world, { id: 'here', name: '', lat: p.lat, lon: p.lon, bearing: p.bearing })
       : null;
   }
   /** Through a passage: only from where it stands, and only to its other end. */
@@ -681,7 +786,7 @@ export function createLive({
     const c = byPass.get(pid);
     const at = c?.visit && !c.hall ? passages.through(c.visit.world, c.pos, id, world) : null;
     if (at) c.via = { world, id };
-    return at;
+    return landing(pid, world, at);
   }
   /** The world someone is standing in right now. A visit alone is not enough: it stays open when a tab is closed or reloaded. */
   const standing = (pid) => {

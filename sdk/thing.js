@@ -79,7 +79,7 @@ export class Thing {
       now = performance.now(),
       unit = link.frame.unit ?? 1,
       l = Math.hypot(dx, dz) || 1;
-    this.own = { x, y, z, dx: dx / l, dz: dz / l, bearing: bearingOf(link.frame, dx, dz), pitch, roll };
+    this.own = { x, y, z, dx: dx / l, dz: dz / l, bearing: bearingOf(link.frame, dx, dz, x, z), pitch, roll };
     if (now - this.sent < 95) return true;
     this.sent = now;
     const [lat, lon] = toGeo(link.frame, x, z);
@@ -115,8 +115,9 @@ export class Thing {
       on = Math.min(0.35, (t - a.t) / 1000);
     } // the next message is late: roll on for a moment instead of stopping dead
     const bearing = turn(a.bearing, b.bearing, k),
-      [dx, dz] = dirOf(this.link.frame, bearing);
-    let [x, z] = this.link.local(mix(a.lat, b.lat, k), mix(a.lon, b.lon, k));
+      spot = this.link.local(mix(a.lat, b.lat, k), mix(a.lon, b.lon, k)),
+      [dx, dz] = dirOf(this.link.frame, bearing, ...spot);
+    let [x, z] = spot;
     const S = 1 / (this.link.frame.unit ?? 1);
     x += dx * a.v * on * S;
     z += dz * a.v * on * S;

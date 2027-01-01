@@ -95,7 +95,7 @@ Add a small `web3d.json` that says where on Earth your world lies, and you are r
 3. Run `npm start -- http://localhost:5173/` with the address of your page. Mistakes in `web3d.json` are listed with a way to fix them.
 4. Open `http://localhost:4300/#mine` in two windows. The page shows what already works: connected, ready, position, other travellers, portal.
 
-Change the SDK address back before you publish. Then [submit your world](https://web3d.world/creators.html). An automatic test walks through it, and a person has a last look.
+Change the SDK address back before you publish. Then [submit your world](https://web3d.world/creators). An automatic test walks through it, and a person has a last look.
 
 ## What is where
 

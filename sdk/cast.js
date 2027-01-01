@@ -451,7 +451,7 @@ export class Cast {
       seen.add(v.id);
       let p = this.passages.get(v.id);
       const [x, z] = link.local(v.lat, v.lon),
-        [nx, nz] = dirOf(link.frame, v.bearing);
+        [nx, nz] = dirOf(link.frame, v.bearing, x, z);
       if (!p || Math.hypot(p.x - x, p.z - z) > 0.01 * S) {
         p?.tag.remove();
         this.passages.set(
@@ -642,7 +642,7 @@ export class Cast {
       q.z += (q.tz - q.z) * k;
       q.y += (q.ty - q.y) * k;
       q.bearing = turn(q.bearing, q.turn, k);
-      [q.dx, q.dz] = dirOf(link.frame, q.bearing);
+      [q.dx, q.dz] = dirOf(link.frame, q.bearing, q.x, q.z);
       const v = dt > 0 ? Math.hypot(q.x - ox, q.z - oz) / S / dt : 0;
       q.pace = mix(q.pace, v, 1 - Math.exp(-dt * 6));
       q.walk =

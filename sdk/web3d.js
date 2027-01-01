@@ -192,7 +192,7 @@ class Link {
   /** A place in the world's own units as real coordinates. */
   spot(x, y, z, dx, dz) {
     const [lat, lon] = toGeo(this.frame, x, z);
-    return { lat, lon, h: y * (this.frame.unit ?? 1), bearing: bearingOf(this.frame, dx, dz) };
+    return { lat, lon, h: y * (this.frame.unit ?? 1), bearing: bearingOf(this.frame, dx, dz, x, z) };
   }
   takeRide(v) {
     const key = v.world + '/' + v.id;
@@ -338,7 +338,7 @@ class Link {
       lat,
       lon,
       h: y * (this.frame.unit ?? 1),
-      bearing: bearingOf(this.frame, dx, dz),
+      bearing: bearingOf(this.frame, dx, dz, x, z),
       mode
     });
   }
@@ -371,7 +371,7 @@ class Link {
   /** Where your portal stands and which way it faces. createPresence() reports this for you; call it if you draw your own portal. */
   portalSpot(x, z, dx, dz) {
     const [lat, lon] = toGeo(this.frame, x, z);
-    this.port.postMessage({ type: 'spot', lat, lon, bearing: bearingOf(this.frame, dx, dz) });
+    this.port.postMessage({ type: 'spot', lat, lon, bearing: bearingOf(this.frame, dx, dz, x, z) });
   }
   local(lat, lon) {
     return toLocal(this.frame, lat, lon);

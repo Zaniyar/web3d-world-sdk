@@ -184,6 +184,27 @@ export class Things {
     this.tell(x);
     return true;
   }
+  /** Empty vehicles of the same world next to somebody who changes rooms on the way through a wide world. They were moved there, so they come along. */
+  beside(s) {
+    return s.pos
+      ? [...this.of(s.world).values()].filter(
+          (x) => !x.id.startsWith('@') && !x.by.some(Boolean) && far(x.pos, x.home) > 30 && far(x.pos, s.pos) < 60
+        )
+      : [];
+  }
+  bring(list) {
+    for (const x of list) {
+      const m = this.of(x.world),
+        old = m.get(x.id);
+      if (old ? old.by.some(Boolean) || far(old.pos, old.home) > 30 : m.size >= THINGS.each) continue;
+      if (old) {
+        Object.assign(old, { pos: { ...x.pos, v: 0 }, state: x.state, moved: this.now() });
+        old.seq++;
+        old.ver++;
+        this.tell(old);
+      } else this.tell(this.add(x.world, x.id, x.what, { ...x.pos, v: 0 }, x.state));
+    }
+  }
   /** Who has this seat reserved right now, if anyone. */
   held(x, i) {
     const h = x.holds.get(i);

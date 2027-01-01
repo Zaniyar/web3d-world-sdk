@@ -52,10 +52,11 @@ export class Room {
     inside = () => true,
     kept = null,
     best = noBest,
+    epoch = () => null,
     luck = Math.random,
     saved = null
   }) {
-    Object.assign(this, { id, now, worlds, rules, award, blocked, kept, best, luck });
+    Object.assign(this, { id, now, worlds, rules, award, blocked, kept, best, luck, epoch });
     this.seed = saved?.seed ?? seed;
     this.since = saved?.since ?? now();
     this.seats = new Map();
@@ -134,6 +135,7 @@ export class Room {
       you: s.id,
       seed: this.seed,
       since: this.since,
+      ...this.epoch(world),
       now: this.now(),
       shared: [
         ...[...this.of(world)].filter(([k]) => !this.kept?.has(world, k)).map(([k, v]) => [k, v.ver, v.value]),
@@ -312,6 +314,18 @@ export class Room {
     if (held) s.send(held);
     else if (s.seat) this.pose(pid, s.pos);
     return s.pos;
+  }
+  /** Seated, or in the middle of a game. */
+  busy(pid) {
+    const s = this.seats.get(pid);
+    return (
+      !!s &&
+      (!!this.rides.seatOf(s) ||
+        this.playing(s.world).some(({ state: g }) => {
+          const q = g.phase && g.phase !== 'idle' && (g.players?.get(pid) ?? g.racers?.get(s.id));
+          return !!q && !q.out && !(typeof q.time === 'number');
+        }))
+    );
   }
   /** Is there voice in this world at all? The lobby has no description and no such switch. */
   quiet(world) {

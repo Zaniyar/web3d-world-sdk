@@ -4,8 +4,9 @@
 // The messages are written so that an AI agent can fix the problem without asking back.
 import { checkLook } from '../sdk/look.js';
 import { AREA, boundsOf, circle, inArea, readArea } from '../sdk/area.js';
+import { fitGrid, GRID, gridAt } from '../sdk/grid.js';
 import { readRace } from '../sdk/course.js';
-import { toLocal } from '../sdk/geo.js';
+import { distance, toLocal } from '../sdk/geo.js';
 import { CERTAINTY, STYLES, TURNS } from '../sdk/variant.js';
 import { GUEST } from './passport.mjs';
 export const TERMS = 1,
@@ -111,6 +112,44 @@ export function frameOf({ lat, lon, x = 0, z = 0, unit = 1, north = 0, mirrored 
     m = mirrored ? -1 : 1,
     r = (v) => +(v / unit).toFixed(9) + 0;
   return { lat0: lat, lon0: lon, ...metres(lat), ax: [r(c), r(s * m)], az: [r(s), r(-c * m)], ox: x, oz: z, unit };
+}
+
+/** The same for a world larger than a city, from points of its own map. map: { lat, lon, x, z, unit }, x and z may be null. Returns { frame } or { say, fix }. */
+export function frameOfPoints(points, map) {
+  const r = fitGrid(points),
+    miss =
+      'Let your world work out the points with the same function that places its buildings, for a grid of 8 by 8 points over the whole area.';
+  if (!r) return { say: 'do not span an area.', fix: miss };
+  if (r.off * map.unit > GRID.off)
+    return {
+      say: `do not fit together: point ${r.worst} (${points[r.worst].slice(0, 2).join(', ')}) is ${Math.round(r.off * map.unit)} m away from where the others put it.`,
+      fix: 'Correct it, or ' + miss[0].toLowerCase() + miss.slice(1)
+    };
+  const [x, z, xn, xe, zn, ze] = gridAt(r.grid, map.lat, map.lon),
+    { kx, ky } = metres(map.lat),
+    ax = [xe / kx, xn / ky],
+    az = [ze / kx, zn / ky],
+    unit = 1 / Math.sqrt(Math.abs(ax[0] * az[1] - ax[1] * az[0]));
+  if (!Number.isFinite(unit) || Math.abs(unit / map.unit - 1) > 0.05)
+    return {
+      where: 'connect.map.unit',
+      say: `is ${map.unit}, but by connect.map.points one unit of your scene is ${Number.isFinite(unit) ? +unit.toPrecision(4) : 'no'} m at the map point.`,
+      fix: 'Set unit to that value, so that people have the right size. In a Web Mercator map it is the cosine of the latitude, unless you scale the map yourself.'
+    };
+  if (map.x !== null && Math.hypot(map.x - x, map.z - z) * map.unit > 20)
+    return {
+      where: 'connect.map',
+      say: `puts the map point at x ${map.x}, z ${map.z}, but by connect.map.points it is at x ${x.toFixed(1)}, z ${z.toFixed(1)}.`,
+      fix: 'Leave out x and z, or correct them.'
+    };
+  const bend = Math.max(
+    ...points.map((p) => {
+      const [, , a, b, c, d] = gridAt(r.grid, p[0], p[1]),
+        m = metres(p[0]);
+      return Math.abs(map.unit * Math.sqrt(Math.abs(a * d - b * c) / m.kx / m.ky) - 1);
+    })
+  );
+  return { bend, frame: { lat0: map.lat, lon0: map.lon, kx, ky, ax, az, ox: x, oz: z, unit: map.unit, grid: r.grid } };
 }
 
 /** Checks the file and names all mistakes at once. Returns { world, listed }. world already has the shape the rest of the platform knows. */
@@ -304,7 +343,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
         bad(
           w + '.file',
           'must be a .w3a file on the same site as your world.',
-          'Convert your VRM file at https://web3d.world/figure.html and put the result next to web3d.json, for example "figures/knight.w3a".'
+          'Convert your VRM file at https://web3d.world/figure and put the result next to web3d.json, for example "figures/knight.w3a".'
         );
         file = null;
       }
@@ -413,6 +452,49 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
   };
   if (typeof map.mirrored !== 'boolean')
     bad('connect.map.mirrored', 'must be true or false.', 'true only if east and north are swapped like in a mirror.');
+  // Optional: points of the creator's own map, for worlds larger than a city. They replace north and mirrored.
+  let wide = null;
+  if (m.points !== undefined) {
+    const P = list(
+        m.points,
+        'connect.map.points',
+        ...GRID.points,
+        'Points [lat, lon, x, z] of your own map, best a grid of 8 by 8 over the whole area. See "A whole country" in the guide.'
+      ),
+      wrong = P.findIndex(
+        (p) =>
+          !(
+            Array.isArray(p) &&
+            p.length === 4 &&
+            p.every(Number.isFinite) &&
+            Math.abs(p[0]) <= 85 &&
+            Math.abs(p[1]) <= 180 &&
+            Math.abs(p[2]) <= 1e9 &&
+            Math.abs(p[3]) <= 1e9
+          )
+      );
+    if (wrong >= 0)
+      bad(
+        `connect.map.points[${wrong}]`,
+        'must be four numbers: latitude, longitude, x and z.',
+        'For example [52.37, 4.90, 120700.5, -486300.2].'
+      );
+    else if (P.length && map.lat !== null && map.lon !== null && map.unit !== null) {
+      const r = frameOfPoints(P, { ...map, x: m.x === undefined && m.z === undefined ? null : map.x, z: map.z });
+      if (r.say) bad(r.where ?? 'connect.map.points', r.say, r.fix);
+      else {
+        wide = { frame: r.frame, box: boundsOf([[P.map(([a, b]) => [b, a])]]) };
+        if (r.bend > 0.05)
+          hints.push(
+            problem(
+              'web3d.json: connect.map.points',
+              `One unit is up to ${Math.round(r.bend * 100)} % longer or shorter at the edge than at the map point, because of the map projection.`,
+              'Other travellers look that much too large or too small there. Nothing to do if that is fine for you.'
+            )
+          );
+      }
+    }
+  }
   const placed = map.lat !== null && map.lon !== null;
   let area = null,
     check = [];
@@ -445,6 +527,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
     );
   const ready = placed && area !== null,
     far = (a) => {
+      if (m.points !== undefined) return distance(map.lat, map.lon, a.lat, a.lon);
       const f = metres(map.lat);
       return Math.hypot((a.lon - map.lon) * f.kx, (a.lat - map.lat) * f.ky);
     };
@@ -466,20 +549,32 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       bad(where, 'lies outside the area of your world.', 'Correct the coordinates or the outline in connect.area.');
     return s;
   };
+  const limit = m.points === undefined ? AREA.reach : AREA.far;
   if (ready && k.area !== undefined) {
     const worst = Math.max(...area.flat(2).map(([lon, lat]) => far({ lat, lon })));
-    if (worst > AREA.reach) {
+    if (worst > limit) {
       const [x, y] = area[0][0][0],
-        swap = Math.abs(x) <= 85 && far({ lat: x, lon: y }) <= AREA.reach;
+        swap = Math.abs(x) <= 85 && far({ lat: x, lon: y }) <= limit;
       bad(
         'connect.area',
         swap
           ? 'has latitude and longitude swapped.'
-          : `reaches ${Math.round(worst / 1000)} km from the map point, ${AREA.reach / 1000} km are allowed.`,
+          : `reaches ${Math.round(worst / 1000)} km from the map point, ${limit / 1000} km are allowed.`,
         swap
           ? 'GeoJSON puts the longitude first: [lon, lat].'
-          : 'Choose a map point in the middle, or submit a very large world in several parts.'
+          : m.points === undefined
+            ? 'Choose a map point in the middle. For a region or a whole country, add connect.map.points, see "A whole country" in the guide.'
+            : 'Choose a map point in the middle, or submit the world in several parts.'
       );
+    } else if (wide) {
+      const a = boundsOf(area),
+        b = wide.box;
+      if (a.south < b.south - 1e-6 || a.north > b.north + 1e-6 || a.west < b.west - 1e-6 || a.east > b.east + 1e-6)
+        bad(
+          'connect.map.points',
+          'do not reach to the edges of connect.area.',
+          `Cover latitude ${a.south} to ${a.north} and longitude ${a.west} to ${a.east}, corners included.`
+        );
     }
   }
   const aSet = new Set(),
@@ -557,13 +652,18 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
   };
   // Known points: do they lie in the scene where they lie on Earth? Only then does switching on the spot work.
   if (k.area !== undefined || k.check !== undefined) {
-    const grid = Object.values(map).every((v) => v !== null) && typeof map.mirrored === 'boolean' ? frameOf(map) : null;
+    const grid =
+        m.points !== undefined
+          ? (wide?.frame ?? null)
+          : Object.values(map).every((v) => v !== null) && typeof map.mirrored === 'boolean'
+            ? frameOf(map)
+            : null,
+      few = m.points === undefined ? [1, 3] : [3, 12];
     check = list(
       k.check,
       'connect.check',
-      1,
-      3,
-      'Add one to three landmarks: name, their real lat and lon from a map, and x and z of the same point in your scene.'
+      ...few,
+      `Add ${few[0] === 1 ? 'one to three' : 'three to twelve'} landmarks: name, their real lat and lon from a map, and x and z of the same point in your scene.`
     ).map((a, i) => {
       const w = `connect.check[${i}]`,
         s = {
@@ -579,12 +679,12 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
         off = Math.hypot(gx - x, gz - z) * map.unit;
       s.off = +off.toFixed(1);
       s.far = Math.round(d);
-      const most = Math.max(20, d * 0.02);
+      const most = wide ? 20 : Math.max(20, d * 0.02);
       if (off > most)
         bad(
           w,
-          `"${s.name}" is ${Math.round(off)} m away from where connect.map puts it, at most ${Math.round(most)} m are allowed.`,
-          `By connect.map it should be at x ${gx.toFixed(1)}, z ${gz.toFixed(1)} in your scene. Check lat, lon, unit, north and mirrored.`
+          `"${s.name}" is ${Math.round(off)} m away from where connect.map${wide ? '.points' : ''} puts it, at most ${Math.round(most)} m are allowed.`,
+          `By connect.map it should be at x ${gx.toFixed(1)}, z ${gz.toFixed(1)} in your scene. Check lat, lon, ${wide ? 'and the function that made the points' : 'unit, north and mirrored'}.`
         );
       else if (off > most / 4)
         hints.push(
@@ -606,6 +706,16 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
           `has no point at least ${Math.round(need)} m from the map point.`,
           'Add a landmark further away. Only then do scale and north show.'
         );
+      if (wide) {
+        const span = Math.max(...check.flatMap((s) => check.map((o) => distance(s.lat, s.lon, o.lat, o.lon)))),
+          all = distance(b.south, b.west, b.north, b.east);
+        if (span < all / 4)
+          bad(
+            'connect.check',
+            `lies within ${Math.round(span / 1000)} km, but your world is ${Math.round(all / 1000)} km across.`,
+            'Choose landmarks in different corners of your world.'
+          );
+      }
     }
   }
   // Optional: a race course. Worlds of the same place with the same course race each other, each in its own look.
@@ -661,7 +771,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       ...(typeof k.shops === 'boolean' && { shops: k.shops }),
       can,
       ...(can.includes('drive') && { keys }),
-      frame: frameOf(map),
+      frame: wide?.frame ?? frameOf(map),
       bounds: boundsOf(area),
       area,
       ...(check.length && { check }),

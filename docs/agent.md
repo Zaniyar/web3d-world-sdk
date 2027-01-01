@@ -62,7 +62,7 @@ export async function openWeb3D() {
 // Then: join, as soon as the scene and the player exist.
 export function joinWeb3D({ link, dirOf, createPresence }, { THREE, scene, getCamera, groundAt, material, player, isFree = () => true }) {
   const put = ({ lat, lon, bearing }) => {                          // bearing: 0 north, 90 east
-    const [x, z] = link.local(lat, lon), [dx, dz] = dirOf(link.frame, bearing);
+    const [x, z] = link.local(lat, lon), [dx, dz] = dirOf(link.frame, bearing, x, z);
     player.moveTo(x, z, dx, dz);                                    // at once, no walking. In a wall or in water: look in growing circles for the nearest free spot
   };
   put(link.arrival);
@@ -75,7 +75,7 @@ export function joinWeb3D({ link, dirOf, createPresence }, { THREE, scene, getCa
     basic: material                                                 // ({ color }) => an unlit material
   });
   // The portal: 12 metres ahead, or turned aside until nothing stands in the way before and behind it
-  const m = 1 / (link.frame.unit ?? 1), way = (turn) => dirOf(link.frame, link.arrival.bearing + turn);
+  const m = 1 / (link.frame.unit ?? 1), way = (turn) => dirOf(link.frame, link.arrival.bearing + turn, player.x, player.z);
   const open = ([dx, dz]) => [2, 4, 6, 8, 10, 12, 14, 16].every((d) => [-2, 0, 2].every((s) =>
     isFree(player.x + (dx * d - dz * s) * m, player.z + (dz * d + dx * s) * m)));
   const [dx, dz] = way([0, 30, -30, 60, -60, 90, -90, 135, -135, 180].find((turn) => open(way(turn))) ?? 0);
@@ -136,7 +136,7 @@ A round button for time, season and style can float in the **bottom right corner
 
 ### Which extras do you need?
 
-**Did the creator send settings along with the link?** They come from https://web3d.world/customize.html. Then the choice is made: build in exactly those extras and no others, see "Settings the creator sent along". The questions in step 4 stay open.
+**Did the creator send settings along with the link?** They come from https://web3d.world/customize. Then the choice is made: build in exactly those extras and no others, see "Settings the creator sent along". The questions in step 4 stay open.
 
 The extras stand at the end of this page, after step 7. Read only those that fit the world:
 
@@ -167,7 +167,7 @@ Ask these questions, all at once, and wait for the answers. If you work without 
 1. Which name and which link should appear as the creator?
 2. From which age is the world suitable: 0, 6, 12 or 16?
 3. Does it show today or another time? If another time: is it documented, reconstructed or imagined?
-4. Have you read the terms on https://web3d.world/creators.html#terms, and do you agree?
+4. Have you read the terms on https://web3d.world/creators#terms, and do you agree?
 
 Write the consent only after a clear yes to question 4.
 
@@ -221,12 +221,13 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `look` | Optional: how our ring menu looks over your world, and our menu in a headset. Without it, the look follows the first `style`. Example: `{ "material": "paper", "shape": "round", "font": "hand", "colors": ["#ffd27a", "#ff7ac8"] }`. Every part may be left out. `material`: `glass`, `metal`, `paper`, `pixel`, `neon`, `clay`, `facet`. `shape`: `liquid`, `round`, `angular`. `font`: `sans`, `serif`, `mono`, `rounded`, `hand`. `colors`: one or two in the form `#rrggbb`; we lighten colours that are too dark to read on. Pick what fits the world and tell the creator what you chose. |
 | `license` | Optional, leave it out if you do not know it. If you give it, both parts are needed: `code`, the licence of the code, and `data`, the source and licence of the map data and models. If all of it is the creator's own work, write that in `data`. |
 | `connect.map` | One point on Earth (`lat`, `lon`) and where it lies in your scene (`x`, `z`). `unit`: metres per unit. `north`: where north is, 0 means -z, 90 means +x, 180 means +z. `mirrored: true` only if east and west are swapped. |
-| `connect.area` | The outline of what you built, as a GeoJSON `Polygon` or `MultiPolygon` in WGS84. **Longitude comes first.** Repeat the first corner at the end. Up to 500 points, a few dozen are usually enough. Parts you did not build may be holes or simply lie outside. No point may be more than 25 km from the map point. |
-| `connect.check` | Required together with `area`. One to three known points: real coordinates from a map (`lat`, `lon`) and where the same point lies in your scene (`x`, `z`). At least one should be 100 m or more from the map point. We compare them: more than 20 m off, or 2 % of the distance, does not pass. |
+| `connect.map.points` | Only for worlds that reach further than 25 km, such as a region or a whole country: 16 to 200 points `[lat, lon, x, z]` of your own map, see "A whole country". `north` and `mirrored` are not needed then. |
+| `connect.area` | The outline of what you built, as a GeoJSON `Polygon` or `MultiPolygon` in WGS84. **Longitude comes first.** Repeat the first corner at the end. Up to 500 points, a few dozen are usually enough. Parts you did not build may be holes or simply lie outside. No point may be more than 25 km from the map point. Larger worlds need `connect.map.points`, see "A whole country". |
+| `connect.check` | Required together with `area`. One to three known points: real coordinates from a map (`lat`, `lon`) and where the same point lies in your scene (`x`, `z`). At least one should be 100 m or more from the map point. We compare them: more than 20 m off, or 2 % of the distance, does not pass. With `connect.map.points`: three to twelve points in different corners, 20 m at most. |
 | `connect.arrivals` | 1 to 12 spots inside the area where travellers arrive. `bearing`: where they look, 0 north, 90 east. The first is the default. |
 | `connect.places` | Up to 20 spots inside the area that give a stamp in the passport, `radius` 3 to 300 metres |
 | `connect.passages` | `true` lets visitors leave lights and lasting passages at your `connect.places`, leading to places in other worlds. They are drawn by the SDK on top of your world and stored on our server; your files stay as they are. Off unless you set it. Set it back to `false` and they are gone from your world. Ask the creator before you switch it on |
-| `connect.shops` | Optional. Some people wear clothes from a real shop. Leave it out and such clothes stay plain in your world: no lettering, no logo, no price. Only whoever taps the person (in VR: points at them) or opens the list of people nearby sees which shop a piece is from, and can buy it there. `false` keeps shops out completely. `true` also lets the lettering on the clothes be seen. Taps on your own buttons, drags, and taps during a game are never used, and your world still receives every event. Ask the creator which of the three they want |
+| `connect.shops` | Optional. Buying is not switched on yet, so nobody can buy anything in your world today; this settles it for later. Some people will wear clothes from a real shop. Leave it out and such clothes stay plain in your world: no lettering, no logo, no price. Only whoever taps the person (in VR: points at them) or opens the list of people nearby sees which shop a piece is from, and can buy it there. `false` keeps shops out completely. `true` also lets the lettering on the clothes be seen. Taps on your own buttons, drags, and taps during a game are never used, and your world still receives every event. Ask the creator which of the three they want |
 | `connect.can` | Optional: what visitors can do themselves, out of `walk`, `drive`, `ride`, `fly`. Without it: `["walk"]`. `drive` needs a shared vehicle with a driver's seat, `ride` a shared thing with a seat. |
 | `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
 | `connect.needs` | `["webgpu"]` only if the world does not run without it |
@@ -237,6 +238,62 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `listed` | `false` takes the world off the globe without deleting the file |
 
 Several worlds may cover the same place, in another style or another time. Nobody owns a place. Travellers can switch on the spot between worlds that both cover it, so an honest outline brings you visitors: where you have built nothing, nobody lands in your world.
+
+### A whole country
+
+Skip this if no part of your world is more than 25 km from the map point.
+
+The Earth is round, and every engine and every national survey flattens it in its own way. Over a few kilometres one point, a scale and a direction describe that well. Over a country they would put people and portals hundreds of metres off. So you give us a grid of points from your own map, and we work out the rest to a few centimetres. It does not matter which projection you use, and up to 2500 km from the map point are possible.
+
+Let the world compute the points with **the same function that places its buildings**. Do not type them from a map and do not write a second function for it:
+
+```js
+// Run this once in your world or in Node and copy the output into connect.map.points.
+const S = 50.7, W = 3.2, N = 53.6, E = 7.3;       // a rectangle around all of connect.area, in degrees
+const points = [];
+for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) {
+  const lat = +(S + (N - S) * i / 7).toFixed(6), lon = +(W + (E - W) * j / 7).toFixed(6);
+  const { x, z } = worldFromLatLon(lat, lon);      // yours
+  points.push([lat, lon, +x.toFixed(2), +z.toFixed(2)]);
+}
+console.log(JSON.stringify(points));
+```
+
+If your function takes other coordinates, such as those of a national grid, convert latitude and longitude first, with the library your project already uses.
+
+```json
+"map": { "lat": 52.1, "lon": 5.3, "unit": 1, "points": [[50.7, 3.2, 748.22, -303190.56], "..."] },
+"check": [
+  { "name": "A tower in the north", "lat": 53.2194, "lon": 6.5683, "x": 233701.3, "z": -582003.3 },
+  { "name": "A square in the west", "lat": 52.3731, "lon": 4.8926, "x": 121358.7, "z": -487260.2 },
+  { "name": "A church in the south", "lat": 50.8490, "lon": 5.6880, "x": 176115.8, "z": -317520.2 }
+]
+```
+
+- **`map.lat`, `map.lon`**: any point near the middle. Leave out `x`, `z`, `north` and `mirrored`.
+- **`map.unit`**: metres per unit at the map point. In a plain Web Mercator map it is the cosine of the latitude, about 0.61 in the Netherlands.
+- **`check`**: real landmarks in different corners. Take `lat` and `lon` from a map and read `x` and `z` off your scene. They prove that the points are right.
+- **`area`**: the border, simplified to at most 500 points. Only what you really built: if nine cities are finished, use a `MultiPolygon` with nine parts.
+- **`dirOf(link.frame, bearing, x, z)`**: always pass the place as well. North is not the same everywhere on your map.
+- **Arrivals** are up to 12 places. Load what is around `link.arrival` first and call `link.ready()` when that stands. The rest can follow. The test also jumps to your other arrivals, so `place` must work across the whole country.
+- **Meeting others:** whoever stands in a city in your world meets the people in other worlds of that city. On the way from city to city, `link.time()` and `link.random()` go on unchanged. Values from `link.shared()` hold for the people around you; use `{ keep: true }` for what has to be the same in the whole country.
+- **The world must be flat**, with `y` as up everywhere. A round globe, as in Cesium, does not fit as it is.
+
+**Does your world move its origin along with the player** to keep numbers small? Then keep giving us the coordinates of your map (`pose`, `thing`, `ground`), and hand over a group and a camera that carry the difference:
+
+```js
+const ours = new THREE.Group(), cam = camera.clone(); scene.add(ours);
+const presence = createPresence(link, { THREE, scene: ours, camera: () => cam, /* ... */ });
+// every frame, before presence.update(). origin: where the 0, 0, 0 of your scene lies on your map
+ours.position.set(-origin.x, -origin.y, -origin.z);
+camera.updateMatrixWorld();
+cam.projectionMatrix.copy(camera.projectionMatrix); cam.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+cam.matrixWorld.copy(camera.matrixWorld);
+cam.matrixWorld.elements[12] += origin.x; cam.matrixWorld.elements[13] += origin.y; cam.matrixWorld.elements[14] += origin.z;
+cam.matrixWorldInverse.copy(cam.matrixWorld).invert();
+```
+
+This does not work in VR yet. With `createOverlay()` you only return the camera in the coordinates of your map.
 
 ## 6. Test until it passes
 
@@ -287,7 +344,7 @@ The test cannot judge how it feels, and it cannot see whether a car also moves f
 
 Tell the creator which area you entered and how you worked it out. The page shows it as a drawing when they submit, and they can correct the corners there and hand the new outline back to you.
 
-Then tell the creator: "Your world passes the check. Open https://web3d.world/creators.html#submit, enter the address, look at the details we read from your file, tick the box and press 'Verify and get listed'." A person at Web3D.World then takes a short look, and the world appears on the globe. The status is shown on the same page.
+Then tell the creator: "Your world passes the check. Open https://web3d.world/creators#submit, enter the address, look at the details we read from your file, tick the box and press 'Verify and get listed'. If you like, tick the second box too: then you appear on our page with the creators, with your picture and a sentence of yours." That second box is the creator's own choice. Do not decide it for them and do not write the sentence for them. A person at Web3D.World then takes a short look, and the world appears on the globe. The status is shown on the same page.
 
 If they have not walked through it yet, tell them first how to open the travel page from step 6, because they confirm when submitting that they tried it.
 
@@ -334,7 +391,7 @@ Travellers can also wear an avatar of their own, made from a VRM file. `createPr
 
 **Offer your own figures.** Your world can give its visitors figures to wear:
 
-1. Convert each VRM or GLB file at https://web3d.world/figure.html. The page shows a preview and gives you a `.w3a` file. Nothing is uploaded there.
+1. Convert each VRM or GLB file at https://web3d.world/figure. The page shows a preview and gives you a `.w3a` file. Nothing is uploaded there.
 2. Put the files next to `web3d.json` and list them there, at most 12: `"figures": [{ "id": "knight", "name": "Knight", "file": "figures/knight.w3a", "leaves": true }]`
 3. `leaves: true` lets visitors keep the figure when they travel on. With `false` it is seen only inside your world. Your name stands next to the figure in both cases.
 
@@ -445,7 +502,7 @@ Then add `can` and `keys` to `connect` in `web3d.json` (step 5): what visitors c
 
 ### Settings the creator sent along
 
-On https://web3d.world/customize.html creators choose what their world gets, and copy the choice for you together with the link to this page. It is a list in plain words and often a piece of JSON.
+On https://web3d.world/customize creators choose what their world gets, and copy the choice for you together with the link to this page. It is a list in plain words and often a piece of JSON.
 
 - Merge the JSON into `web3d.json`. Keep everything that already stands there, and add to `connect` instead of replacing it.
 - Where this page says "ask the creator first" about an extra, a setting that switches it on is the answer.
