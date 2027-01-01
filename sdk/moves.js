@@ -71,19 +71,24 @@ export function clap(loud = 0.5) {
 }
 
 /** @param o.jump, o.slap, o.duck  false leaves one out
- *  @param o.keys   { jump: 'Space', slap: 'KeyQ', duck: ['KeyC', 'ControlLeft'] }, null if you listen to the keyboard yourself and call jump(), slap() and duck(true or false)
+ *  @param o.keys   { jump: 'Space', slap: 'KeyQ', duck: ['KeyC', 'ControlLeft'] }, null if your world has its own jump: listen to the keyboard yourself and call jump(), slap() and duck(true or false)
+ *  @param o.phone  only with keys: null: the keys your world listens to, if they are others than the three above. The phone presses them, so that your own jump runs
  *  @param o.can    () => false while neither makes sense, for example in a vehicle. Then the phone hides the buttons, too.
  *  @param o.sound  false: no clap */
 export function createMoves(
   link,
-  { jump = true, slap = true, duck = true, keys = {}, can = () => true, sound = true } = {}
+  { jump = true, slap = true, duck = true, keys = {}, phone = {}, can = () => true, sound = true } = {}
 ) {
   const me = { jumped: 0, slapped: 0, hit: 0, ducked: 0, rose: 0 },
     holds = new Set(),
     press = keys && { jump: 'Space', slap: 'KeyQ', duck: ['KeyC', 'ControlLeft'], ...keys },
     lows = [].concat(press?.duck ?? []),
     name = (id) => LABEL[id][link.pass?.lang] ?? LABEL[id].en;
-  let open = null;
+  let open = '',
+    drawn = false;
+  const own = keys === null ? { jump: 'Space', slap: 'KeyQ', duck: 'KeyC', ...phone } : null,
+    tried = { jump: 0, slap: 0, duck: 0 },
+    calls = { ...tried };
   const hold = (who, on) => {
       on ? holds.add(who) : holds.delete(who);
       M.duck(holds.size > 0);
@@ -94,15 +99,25 @@ export function createMoves(
   const M = {
     me,
     get up() {
+      drawn = true;
       return moveOf(me, performance.now()).up;
     },
     get low() {
+      drawn = true;
       return moveOf(me, performance.now()).low;
     },
     get now() {
+      drawn = true;
       return moveOf(me, performance.now());
     },
+    /** The SDK draws the visitor: then they see their own moves without another line */ seen() {
+      drawn = true;
+    },
+    /** Looks right now which buttons the phone should show, and not only at the next turn */ check() {
+      look();
+    },
     jump() {
+      calls.jump++;
       const t = performance.now();
       if (!jump || !can() || me.ducked || t - me.jumped < JUMP) return false;
       me.jumped = t;
@@ -111,6 +126,7 @@ export function createMoves(
     },
     /** Ducks until duck(false). Returns whether the visitor is down now. */
     duck(on = true) {
+      if (on) calls.duck++;
       const t = performance.now();
       on = !!on && duck && !!can();
       if (on === !!me.ducked) return on;
@@ -127,6 +143,7 @@ export function createMoves(
     },
     /** Resolves with { ok, to }: to is the id of the person it reached, 0 for a swing through the air. */
     async slap() {
+      calls.slap++;
       const t = performance.now();
       if (!slap || !can() || t - me.slapped < 900) return { ok: false, error: 'wait' };
       me.slapped = t;
@@ -195,26 +212,40 @@ export function createMoves(
   link.on('slap', heard);
   link.pad.hear((what, id) => {
     if (link.moves !== M) return;
+    if (own) {
+      if (what === 'down' && id in tried) answer(id);
+      return;
+    }
     if (what === 'off' || (what === 'up' && id === 'duck')) return hold('pad', false);
     if (what !== 'down') return;
     if (id === 'duck') hold('pad', true);
     else if (id === 'jump') M.jump();
     else if (id === 'slap') M.slap();
   });
+  /* A button that does nothing is worse than none. Own jump: the key must lead to a call of ours, after two presses without one the button goes. Ours: the world must draw it, or the visitor sees nothing. */
+  const dead = (id) => (own ? !calls[id] && tried[id] > 1 : id !== 'slap' && !drawn),
+    answer = (id) => {
+      tried[id]++;
+      setTimeout(() => {
+        if (!dead(id)) return;
+        console.warn(
+          `[web3d] The phone pressed ${own[id]} for "${id}", and the world never called moves.${id}(). Name your key: createMoves(link, { keys: null, phone: { ${id}: 'KeyX' } })`
+        );
+        look();
+      }, 900);
+    };
   const look = () => {
-      const v = !!can();
-      if (v === open) return;
-      open = v;
+      const v = !!can(),
+        list = v
+          ? Object.entries({ jump, slap, duck })
+              .filter(([id, on]) => on && !dead(id))
+              .map(([id]) => ({ id, label: name(id), key: own?.[id] }))
+          : [],
+        sig = v + JSON.stringify(list);
+      if (sig === open) return;
+      open = sig;
       if (!v) drop();
-      link.pad.add(
-        v
-          ? [
-              jump && { id: 'jump', label: name('jump') },
-              slap && { id: 'slap', label: name('slap') },
-              duck && { id: 'duck', label: name('duck') }
-            ].filter(Boolean)
-          : []
-      );
+      link.pad.add(list);
       link.port.postMessage({ type: 'moves', slap: slap && v });
     },
     watch = setInterval(look, 150);

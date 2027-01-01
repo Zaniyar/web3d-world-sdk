@@ -7,7 +7,7 @@ import { covers } from './area.js';
 import { dirOf } from './geo.js';
 import { seatAt, sizeOf, STAR } from './models.js';
 import { outfit } from './figure.js';
-import { brought } from './hands.js';
+import { brought, busyArm } from './hands.js';
 import { idOf, readItem } from './item.js';
 import { shelf } from './solid.js';
 import { readLook } from './worn.js';
@@ -26,9 +26,10 @@ const turn = (a, b, k) => a + (((((b - a) % 360) + 540) % 360) - 180) * k,
   mix = (a, b, k) => a + (b - a) * k;
 const calm = globalThis.matchMedia?.('(prefers-reduced-motion:reduce)');
 export const ICON = {
+  wave: 'M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15',
   off: 'M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20',
   car: 'M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6M9 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0M19 17a2 2 0 1 1-4 0a2 2 0 1 1 4 0'
-}; // Lucide "car" and "wifi-off", ISC licence
+}; // Lucide "hand", "car" and "wifi-off", ISC licence
 
 export class Cast {
   constructor(link, { ground, visitors = 'all', models = {}, self = false }) {
@@ -261,7 +262,19 @@ export class Cast {
   mark(r, u, v) {
     r.at = u === null ? null : [u, v];
   }
-  /** A small sign behind the name: car, or connection lost. */
+  /** Where the visitor sits, their own arm is often behind a roof or a seat: then a hand over them shows that they wave. */
+  hail(q, screen) {
+    const on = !!q.sit && q.out < 0.5 && performance.now() < q.wave;
+    if (!on && !this.hand) return;
+    if (!this.hand)
+      this.sign(
+        (this.hand = { tag: this.tag('', 'padding:3px 11px 3px 5px;background:rgba(8,14,28,.72);color:#fff') }),
+        'wave',
+        true
+      );
+    this.put(this.hand.tag, ...(on ? screen(q.x, q.y + 1.2 * this.S, q.z, 160 * this.S) : [null]));
+  }
+  /** A small sign behind the name: waving, car, or connection lost. */
   sign(q, icon, on) {
     q.signs ??= {};
     if (!!q.signs[icon] === on) return;
@@ -533,6 +546,7 @@ export class Cast {
       { pass, own } = link;
     if (!this.double || !pass) {
       this.self = null;
+      if (this.hand) this.put(this.hand.tag, null);
       return;
     }
     const id = link.room?.you ?? 0,
@@ -563,6 +577,7 @@ export class Cast {
       far = Math.hypot(me.x - q.x, me.z - q.z) / S,
       back = (me.x - q.x) * dx + (me.z - q.z) * dz < 0,
       sat = !!q.sit;
+    if (me.show !== false) link.moves?.seen?.();
     Object.assign(q, {
       name: pass.name,
       hue: own.hue,
@@ -573,6 +588,7 @@ export class Cast {
       fits: own.fits,
       body: q.body?.id === body?.id ? q.body : body,
       out: me.show === false ? 1 : 0,
+      wave: link.waved ?? 0,
       x: me.x,
       y,
       z: me.z,
@@ -580,7 +596,12 @@ export class Cast {
       dz: dz / l,
       sit: null,
       move: { ...moveOf(link.moves?.me ?? {}, now), ...(Number.isFinite(me.up) && { up: me.up }) },
-      held: [...own.held, ...(link.hands?.mine ?? [])]
+      held: [
+        ...own.held,
+        ...(link.hands?.mine ?? []).map((h) =>
+          h.side === 'right' && !own.sit && busyArm(own, now) ? { ...h, up: 0 } : h
+        )
+      ]
     });
     for (const t of link.movers()) {
       const i = t.foreign ? -1 : t.by.indexOf(id),
@@ -709,6 +730,7 @@ export class Cast {
         q.tag.style.opacity = q.lost ? 0.75 : 1;
       }
       this.sign(q, 'off', q.lost);
+      this.sign(q, 'wave', now < q.wave);
     }
     const seats = new Map();
     for (const t of link.movers())
@@ -771,6 +793,8 @@ export class Cast {
     const own = link.own;
     own.sit = link.hands && !link.hands.free ? 'car' : null;
     own.bare = !!link.hands?.refused;
+    own.wave = link.waved ?? 0;
+    own.move = moveOf(link.moves?.me ?? {}, now);
     own.held = brought(own, own.own, dt);
     link.hands?.step(dt, [...this.people.values()]);
     for (const q of this.people.values()) q.held = [...brought(q, q.own ?? [], dt), ...((link.hands && q.held) || [])]; // things in the hand, see hands.js

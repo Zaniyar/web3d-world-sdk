@@ -10,6 +10,7 @@ import { packPoses } from '../sdk/wire.js';
 import { Things } from './things.mjs';
 import { courseKey } from '../sdk/course.js';
 import { noBest } from './best.mjs';
+import { kitOf, shortFigure } from '../sdk/figure.js';
 import { idOf } from '../sdk/item.js';
 import { plainLook } from '../sdk/worn.js';
 
@@ -698,12 +699,17 @@ export const worn = (s, seenIn, shops) => {
     ]);
   return out.length ? Object.fromEntries(out) : null;
 };
+/** Who chose a figure and brought no avatar is drawn from the detailed parts. Worlds ask for it like for any avatar, and older copies of the SDK know the short code. */
+const bodied = (s, on) => {
+  const kit = on?.body ? null : kitOf(s.figure, on);
+  return kit ? { ...on, body: kit } : on;
+};
 const who = (s, seenIn, shops) => ({
   id: s.id,
   name: s.name,
   hue: s.hue,
-  figure: s.figure ?? null,
-  wears: worn(s, seenIn, shops),
+  figure: shortFigure(s.figure ?? null),
+  wears: bodied(s, worn(s, seenIn, shops)),
   world: s.world,
   lost: !!s.lostAt,
   duck: !!s.duck,

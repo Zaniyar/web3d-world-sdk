@@ -12,6 +12,7 @@ import { BUTTONS, readPad } from './padwire.js';
 
 const KEYS = { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD' },
   HOLD = 0.35,
+  TAP = 150,
   ACT = '@act',
   ALL = (1 << BUTTONS) - 1;
 const nameOf = (code) => (code === 'Space' ? ' ' : code.replace(/^(Key|Digit)/, '').toLowerCase());
@@ -47,6 +48,7 @@ export class Pad {
     this.act = null;
     this.actions = new Actions(link);
     this.asks = false;
+    this.taps = new Map();
     const keys = link.cfg.keys ?? {};
     this.keys = { ...KEYS, up: keys.forward ?? KEYS.up };
     this.plain = { left: 'stick', right: null, buttons: [] };
@@ -71,11 +73,14 @@ export class Pad {
   /** What the phone shows. left: 'stick', 'wheel' (left and right only, also by tilting the phone) or null. right: 'look' or null. Up to six buttons.
    *  The button for what is within reach comes on its own; a button of yours with the id 'use' replaces it for everything with seats.
    *  From then on the SDK presses no keys but the one for that button. Returns a function that brings back what was there before, for a mode such as a vehicle or a game. */
+  //  A button with a key presses it: { id: 'horn', label: 'Horn', key: 'KeyB' }. Even a short tap holds it long enough for a world that only looks once per frame.
   show({ left = 'stick', right = null, buttons = [] } = {}) {
     const mine = {
       left,
       right,
-      buttons: buttons.slice(0, BUTTONS).map(({ id, label }) => ({ id: String(id), label: String(label ?? id) }))
+      buttons: buttons
+        .slice(0, BUTTONS)
+        .map(({ id, label, key }) => ({ id: String(id), label: String(label ?? id), key }))
     };
     if (mine.buttons.some((b) => b.id === 'use')) this.asks = true;
     this.shown.push(mine);
@@ -88,9 +93,14 @@ export class Pad {
       }
     };
   }
-  /** Buttons that go with any stick, in front of your own: createMoves() and createHands() use it. An id your layout already has stays yours. */
+  /** Buttons that go with any stick, in front of your own: createMoves() and createHands() use it. An id your layout already has stays yours.
+   *  With a name of your own as who, they stay next to those: link.pad.add([{ id: 'horn', label: 'Horn', key: 'KeyB' }], 'car'), and add([], 'car') takes them away. */
   add(buttons, who = 'moves') {
-    this.adds.set(who, buttons);
+    if (who !== 'moves') this.link.moves?.check?.();
+    /* whoever gets into a car loses Jump in the same moment, or the new buttons would move up under the thumb a little later */ this.adds.set(
+      who,
+      buttons
+    );
     this.more = [...this.adds.values()].flat();
     this.lay();
   }
@@ -105,7 +115,10 @@ export class Pad {
       rest = stick ? [...this.more.filter((b) => !l.buttons.some((x) => x.id === b.id)), ...l.buttons] : l.buttons;
     return {
       ...l,
-      buttons: [...rest.slice(0, BUTTONS - (act ? 1 : 0)), ...(act ? [{ id: ACT, label: act.label, act: act.id }] : [])]
+      buttons: [
+        ...rest.slice(0, BUTTONS - (act ? 1 : 0)),
+        ...(act ? [{ id: ACT, label: act.label, act: act.id, key: act.key }] : [])
+      ]
     };
   }
   /** Looks around for something to do. Only while a phone is there. */
@@ -147,6 +160,7 @@ export class Pad {
     this.drop();
   }
   drop() {
+    this.taps.clear();
     for (const id of [...this.held]) this.let(id);
     this.press(new Set());
   }
@@ -174,10 +188,11 @@ export class Pad {
     this.y = v.y;
     this.look.x = v.lx;
     this.look.y = v.ly;
-    buttons.forEach(({ id }, i) => {
+    buttons.forEach(({ id, key }, i) => {
       const now = !!((bits >> i) & 1);
       if (now === this.held.has(id)) return;
       now ? this.held.add(id) : this.held.delete(id);
+      if (now && key) this.taps.set(key, performance.now() + TAP);
       if (id === ACT) {
         if (now) act.run?.();
         return;
@@ -187,7 +202,8 @@ export class Pad {
     if (!this.on) return;
     const want = new Set(),
       k = this.keys;
-    if (act?.key && this.held.has(ACT)) want.add(act.key);
+    for (const b of buttons) if (b.key && this.held.has(b.id)) want.add(b.key);
+    for (const [c, t] of this.taps) performance.now() < t ? want.add(c) : this.taps.delete(c);
     if (this.shown.length) return this.press(want);
     if (v.y > HOLD) want.add(k.up);
     if (v.y < -HOLD) want.add(k.down);

@@ -476,9 +476,18 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 
       sy = HIP + lift + (SHOULDER - HIP) * Math.cos(lean),
       sz = (SHOULDER - HIP) * Math.sin(lean);
     out.push(
-      up
-        ? ['arm', s * 0.215, sy, sz, -0.25, Math.PI * 0.86 * s + Math.sin(wave * 9) * 0.28]
-        : ['arm', s * 0.215, sy, sz, ...(w > 0 && s < 0 && !sit ? aim(w, th, -reach, s * 0.09) : [-reach, s * 0.09])]
+      up && sit === 'car'
+        ? [
+            'arm',
+            s * 0.215,
+            sy,
+            sz,
+            -1.9,
+            0.36 + Math.sin(wave * 9) * 0.36
+          ] /* under the roof, and away from the door */
+        : up
+          ? ['arm', s * 0.215, sy, sz, -0.25, Math.PI * 0.86 * s + Math.sin(wave * 9) * 0.28]
+          : ['arm', s * 0.215, sy, sz, ...(w > 0 && s < 0 && !sit ? aim(w, th, -reach, s * 0.09) : [-reach, s * 0.09])]
     );
   }
   return out;

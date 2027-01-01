@@ -323,6 +323,7 @@ We made these ourselves when we connected a large city. The check does not find 
 - **You look different to yourself than to the others.** The world kept drawing its own default character for the visitor, while the others saw the figure from the passport. Use `self: true`, see "The visitor themselves". Once the world is listed, change your figure in the passport while you are in it: you and the others must see the new one at once.
 - **A passenger cannot get out.** The world refused to let people out while the vehicle was moving, and it went by the last known speed. When the driver had left or lost the line, that speed never became zero. Passengers must be able to get out at any time. If the driver has to stop first, let the key brake the vehicle and then get out, and never answer the key with a refusal alone.
 - **The vehicle stands still in one window and drives on in the other.** Draw it from `where()` and go by `taxi.seat` in every frame, not by what your own code remembers. Close the driver's window during a ride and see what the passenger can still do.
+- **A button on the phone moves only what others see.** Press every button once and watch your own figure, not only the others.
 - **Loading never ends on some devices.** A shader, a texture or a worker that never reports back holds up everything that waits for it. We saw this on an iPhone with WebGPU. Give every wait a limit, for example with `Promise.race`, and carry on without the missing part. If the world cannot run at all, call `link.fail('reason')`: the visitor then gets an explanation and a way out.
 - **Too heavy for a normal laptop or phone.** Measure on a computer without a strong graphics card. Start with the light settings when you are not sure, and step down by yourself when the frame rate stays low.
 - **One passport, one window.** On web3d.world a passport can be open in only one window at a time, and a second window cuts off the first. Once the world is listed, try it there with two browser profiles. On the travel page above every window is a different person anyway.
@@ -406,10 +407,11 @@ const presence = createPresence(link, { /* ... */ self: true });
 presence.update(dt, { x, y, z, dx, dz, show: !firstPerson });  // y: the ground under the feet, dx and dz: where the figure looks
 ```
 
-- It wears the figure, the avatar and the things from the passport, walks, sits in your shared vehicles and does the moves of `createMoves()`. An uploaded avatar appears once it is approved, as it does for the others.
+- It wears the figure, the avatar and the things from the passport, walks, sits in your shared vehicles, waves and does the moves of `createMoves()`. An uploaded avatar appears once it is approved, as it does for the others.
 - It is hidden when the camera is inside its head. `show: false` hides it at other times. In a world that is only seen through the visitor's own eyes, leave `self` out.
 - If your `y` already goes up and down with a jump of your own, pass `up: 0`.
 - With `person` your function is asked for the visitor too, with `self: true`. So they get the same character as they have for the others.
+- If you draw the visitor's figure yourself after all, let it wave while `link.waving` is true. The button is in our bar, your world sees no key for it.
 - On the world's own address there is no link and no passport. Keep your own figure for that.
 
 ### Avatars that people bring along
@@ -548,7 +550,9 @@ figure.position.y = ground + moves.up;
 camera.position.y = eyes + moves.up - moves.low;
 ```
 
-`moves.up` and `moves.low` are metres, so divide by `unit` if yours is not 1. Keep sending the height of the ground to `link.pose()`, the jump travels by itself. If your world already has a jump, pass `keys: null` and call `moves.jump()` from your own code. `jump: false`, `slap: false` or `duck: false` leaves one out. If one of the keys is taken, change it: `keys: { slap: 'KeyX' }`.
+`moves.up` and `moves.low` are metres, so divide by `unit` if yours is not 1. Keep sending the height of the ground to `link.pose()`, the jump travels by itself. If your world already has a jump, pass `keys: null` and call `moves.jump()` whenever your jump starts. The phone then presses your own keys, Space for jump, KeyQ for slap and KeyC for duck, so that your own jump runs. Other keys: `createMoves(link, { keys: null, phone: { jump: 'KeyJ' } })`. If `moves.jump()` is never called, the button goes away after two presses. `jump: false`, `slap: false` or `duck: false` leaves one out. If one of the keys is taken, change it: `keys: { slap: 'KeyX' }`.
+
+With the keys of the SDK, the phone shows Jump and Duck only once your world reads `moves.up`, `moves.low` or `moves.now`, or the SDK draws the visitor (`self: true`). If the camera looks at the visitor from behind, let it follow a jump only a little, or nobody sees their own.
 
 ### Things in the hand
 
@@ -621,6 +625,8 @@ if (link.pad.on) {
 ```
 
 After `show()` the phone presses no keys any more, except for the action button, so read everything else from `link.pad`. The buttons for jump, duck and slap appear by themselves if you use `createMoves()`.
+
+A button can press a key of your world: `link.pad.add([{ id: 'horn', label: 'Horn', key: 'KeyB' }], 'car')`. `link.pad.add([], 'car')` takes it away again, for example when getting out.
 
 **The action button** follows what is within reach. Next to a car from `link.thing()` it says "Get in", inside "Get out", next to a bench "Sit down", in the visitor's language. It presses `connect.keys.enter`, or `F`, so a world with shared vehicles needs no extra code. You can give a thing its own word, and add actions for anything else:
 
@@ -703,6 +709,7 @@ This changes only the look. `link.time()` stays the clock for trams, games and e
 link.pass;                                    // { name, hue, figure, lang, balance, energy, ... }
 await link.credit('treasure-1', 5, 'Found the treasure');  // key: unique per occasion, never pays twice
 await link.spend('ticket-7', 2, 'Tram ticket');
+link.waving;                                  // true while the visitor waves, for worlds that draw the visitor themselves
 link.time();                                  // the same second for everyone in the room, null until connected
 link.random('birds', 3);                      // the same random number for everyone
 const gate = link.shared('gate', false);      // a value everyone sees

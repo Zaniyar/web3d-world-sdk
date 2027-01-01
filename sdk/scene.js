@@ -376,6 +376,7 @@ export function createPresence(
         } else if (bagOf(f).size) things.equip(bagOf(f), [], 0, 1, null);
         if (q.self) {
           double = f.g.visible;
+          cast.hail(q, screen);
           continue;
         }
         cast.put(

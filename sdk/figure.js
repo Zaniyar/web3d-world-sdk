@@ -10,7 +10,7 @@ import { beanie, print, readLook } from './worn.js';
 /** What can be chosen, in the order of the code. Only ever add at the end of a list or a new field at the end: codes that exist have to keep their meaning. */
 export const CHOICES = {
   skin: ['#f6d7c3', '#eabf9f', '#d8a27c', '#bd8059', '#99603f', '#774630', '#573224', '#3b231b'],
-  hair: ['short', 'side', 'curls', 'afro', 'bob', 'long', 'tail', 'bun', 'none'],
+  hair: ['short', 'side', 'curls', 'afro', 'bob', 'long', 'tail', 'bun', 'none', 'wavy', 'buzz'],
   hairColor: [
     '#17120f',
     '#3a261b',
@@ -43,30 +43,45 @@ export const CHOICES = {
   legsColor: ['#2b3a55', '#20242a', '#60666c', '#8d8268', '#3d4b3d', '#d3cdbd', '#6d2f45', '#1fae9f'],
   shoes: ['#f3f2ee', '#1c1e22', '#7a4b30', '#c2477a', '#2f6f8f', '#e2c24d'],
   extra: ['none', 'glasses', 'cap', 'hat', 'headphones', 'backpack'],
-  build: ['slim', 'middle', 'wide']
+  build: ['slim', 'middle', 'wide'],
+  face: ['mei', 'isaac', 'helen', 'tomas', 'rosa', 'nico', 'clara', 'samuel']
 };
+/** The faces of the detailed figure, all invented people. The simple figure below has only one. */
+export const FACES = CHOICES.face;
 const FIELDS = Object.keys(CHOICES),
   VERSION = '1',
-  PATTERN = new RegExp(`^${VERSION}[0-9a-z]{${FIELDS.length}}$`);
+  FIRST = 10,
+  PATTERN = new RegExp(`^${VERSION}[0-9a-z]{${FIRST},${FIELDS.length}}$`); // the first codes had ten fields
+/** A face for codes from before there were faces, close to the chosen skin and hair. */
+const faceFor = (f) => {
+  const long = ['bob', 'long', 'tail', 'bun'].includes(CHOICES.hair[f.hair]) || CHOICES.legs[f.legs] === 'skirt';
+  return (long ? [6, 0, 4, 2] : [3, 5, 7, 1])[Math.min(3, f.skin >> 1)];
+};
 
 /** The code as { skin: 0, hair: 3, … }, or null if it is not one of ours. */
 export function readFigure(code) {
   if (typeof code !== 'string' || !PATTERN.test(code)) return null;
   const f = {};
   for (const [i, k] of FIELDS.entries()) {
+    if (i + 1 >= code.length) {
+      f[k] = faceFor(f);
+      continue;
+    }
     f[k] = parseInt(code[i + 1], 36);
     if (f[k] >= CHOICES[k].length) return null;
   }
   return f;
 }
 export const writeFigure = (f) => VERSION + FIELDS.map((k) => (f[k] ?? 0).toString(36)).join('');
+/** The code without the fields that came later, for copies of this file that do not know them. */
+export const shortFigure = (code) => (readFigure(code) ? code.slice(0, 1 + FIRST) : code);
 /** Any figure at all, for the button with the dice. */
 export const anyFigure = (random = Math.random) =>
   writeFigure(Object.fromEntries(FIELDS.map((k) => [k, Math.floor(random() * CHOICES[k].length)])));
 /** The chosen words and colours, for worlds that dress figures of their own: { skin: '#…', hair: 'bob', hairColor: '#…', … } */
 export const describeFigure = (code) => {
   const f = readFigure(code);
-  return f && Object.fromEntries(FIELDS.map((k) => [k, CHOICES[k][f[k]]]));
+  return f && Object.fromEntries(FIELDS.slice(0, FIRST).map((k) => [k, CHOICES[k][f[k]]]));
 };
 
 // ---- Shapes. Metres, y up, front is +z. Every corner carries its colour with soft light from above baked in.
@@ -283,7 +298,8 @@ function head(k, f, look) {
         );
       k.mesh(rows, (i, j) => dark(H, 0.93 + 0.1 * Math.sin(j * 2.6 + i * 0.4)));
     };
-  if (style === 'short') shell(0.014, 1.715, 1.672, 1.6);
+  if (style === 'buzz') shell(0.006, 1.72, 1.675, 1.61);
+  else if (style === 'short') shell(0.014, 1.715, 1.672, 1.6);
   else if (style === 'side') {
     shell(0.02, 1.708, 1.668, 1.595);
     if (!covered) k.ball(0.028, 1.742, 0.062, 0.062, 0.028, 0.044, H, 12, 6);
@@ -313,7 +329,7 @@ function head(k, f, look) {
     else shell(0.068, 1.706, 1.632, 1.59, 0.07);
   } else if (style !== 'none') {
     shell(style === 'tail' || style === 'bun' ? 0.013 : 0.02, 1.712, 1.655, 1.56);
-    const drop = style === 'bob' ? 1.565 : style === 'long' ? 1.335 : 0;
+    const drop = style === 'bob' ? 1.565 : style === 'long' || style === 'wavy' ? 1.335 : 0;
     if (drop) {
       const n = sides(18),
         rows = [];
@@ -325,7 +341,7 @@ function head(k, f, look) {
           Array.from({ length: n + 1 }, (_, j) => {
             const a = 0.86 + ((TAU - 1.72) * j) / n,
               g = 0.021 + 0.014 * Math.sin(low * 2.6),
-              back = style === 'long' ? 0.022 * low * Math.max(0, -Math.cos(a)) : 0;
+              back = style === 'long' || style === 'wavy' ? 0.022 * low * Math.max(0, -Math.cos(a)) : 0;
             return [Math.sin(a) * (w + g), y, z + Math.cos(a) * (d + g) - back, Math.sin(a), Math.cos(a)];
           })
         );
@@ -356,6 +372,10 @@ function head(k, f, look) {
     }
     if (style === 'bun') k.ball(0, covered ? 1.62 : 1.768, covered ? -0.125 : -0.062, 0.046, 0.042, 0.046, H, 12, 8);
   }
+  extras(k, f, extra, look, covered);
+}
+/** What sits on the head or face. */
+function extras(k, f, extra, look, covered) {
   const T = rgb(CHOICES.topColor[f.topColor]),
     ink = [0.1, 0.11, 0.13],
     accent = Math.max(...T) > 0.5 ? dark(T, 0.55) : T.map((v) => 0.45 + v * 0.55);
@@ -456,6 +476,52 @@ function head(k, f, look) {
       k.ball(s * 0.108, 1.65, -0.002, 0.02, 0.037, 0.034, accent, 12, 7);
     }
   }
+}
+function backpack(k, T, b, loose, straps = true) {
+  const A = Math.max(...T) > 0.5 ? dark(T, 0.5) : T.map((v) => 0.4 + v * 0.5),
+    z = -0.105 * b;
+  k.lathe(
+    fine([
+      [1.02, 0, 0, z - 0.06],
+      [1.03, 0.1, 0.055, z - 0.06],
+      [1.1, 0.125, 0.078, z - 0.06],
+      [1.3, 0.122, 0.074, z - 0.055],
+      [1.4, 0.09, 0.052, z - 0.045],
+      [1.425, 0, 0, z - 0.04]
+    ]),
+    A,
+    18
+  );
+  k.lathe(
+    fine(
+      [
+        [1.06, 0, 0, z - 0.125],
+        [1.07, 0.075, 0.025, z - 0.125],
+        [1.19, 0.075, 0.025, z - 0.125],
+        [1.2, 0, 0, z - 0.125]
+      ],
+      2
+    ),
+    dark(A, 0.8),
+    14
+  );
+  if (straps)
+    for (const s of [-1, 1])
+      k.tube(
+        [
+          [0.1, 1.36, z - 0.01],
+          [0.104, 1.445, -0.03],
+          [0.108, 1.452, 0.045],
+          [0.112, 1.36, 0.112 * b + loose],
+          [0.118, 1.22, 0.113 * b + loose],
+          [0.146, 1.165, 0.092 * b + loose],
+          [0.176, 1.115, 0.02],
+          [0.15, 1.08, z]
+        ].map(([x, y, q]) => [s * x * b, y, q]),
+        0.012,
+        dark(A, 0.75),
+        6
+      );
 }
 /** Which cut of ours a piece for the upper body has. */
 const CUT = { shirt: 'tee', sweater: 'sweater', hoodie: 'hoodie' };
@@ -579,51 +645,7 @@ function trunk(f, { head: hat, top: shirtLook }) {
       L,
       20
     );
-  if (CHOICES.extra[f.extra] === 'backpack') {
-    const A = Math.max(...T) > 0.5 ? dark(T, 0.5) : T.map((v) => 0.4 + v * 0.5),
-      z = -0.105 * b;
-    k.lathe(
-      fine([
-        [1.02, 0, 0, z - 0.06],
-        [1.03, 0.1, 0.055, z - 0.06],
-        [1.1, 0.125, 0.078, z - 0.06],
-        [1.3, 0.122, 0.074, z - 0.055],
-        [1.4, 0.09, 0.052, z - 0.045],
-        [1.425, 0, 0, z - 0.04]
-      ]),
-      A,
-      18
-    );
-    k.lathe(
-      fine(
-        [
-          [1.06, 0, 0, z - 0.125],
-          [1.07, 0.075, 0.025, z - 0.125],
-          [1.19, 0.075, 0.025, z - 0.125],
-          [1.2, 0, 0, z - 0.125]
-        ],
-        2
-      ),
-      dark(A, 0.8),
-      14
-    );
-    for (const s of [-1, 1])
-      k.tube(
-        [
-          [0.1, 1.36, z - 0.01],
-          [0.104, 1.445, -0.03],
-          [0.108, 1.452, 0.045],
-          [0.112, 1.36, 0.112 * b + loose],
-          [0.118, 1.22, 0.113 * b + loose],
-          [0.146, 1.165, 0.092 * b + loose],
-          [0.176, 1.115, 0.02],
-          [0.15, 1.08, z]
-        ].map(([x, y, q]) => [s * x * b, y, q]),
-        0.012,
-        dark(A, 0.75),
-        6
-      );
-  }
+  if (CHOICES.extra[f.extra] === 'backpack') backpack(k, T, b, loose);
   head(k, f, hat);
   return k;
 }
@@ -904,6 +926,40 @@ export function piece(code, lin = false) {
   const k = kit();
   beanie(k, l, false);
   return k.done(lin);
+}
+/** The extra of a figure alone, for the detailed figure (public/tailor.js): { place, flat, tri, shade }, or null. Glasses are not made here. */
+export function accessory(code) {
+  const f = readFigure(code),
+    extra = f && CHOICES.extra[f.extra],
+    k = kit();
+  if (!f || extra === 'none' || extra === 'glasses') return null;
+  const covered = extra === 'cap' || extra === 'hat';
+  if (extra === 'backpack') backpack(k, rgb(CHOICES.topColor[f.topColor]), 1, 0.01, false);
+  else extras(k, f, extra, null, covered);
+  return { place: EXTRA[extra], flat: covered, ...k.done(false) };
+}
+/** What is printed on a shirt of worn.js, on the chest of our simple figure: { tri, shade }, or null. */
+export function printOf(look) {
+  if (!look?.stitch) return null;
+  const k = kit();
+  print(k, look, CHEST, false);
+  return k.done(false);
+}
+/** The detailed figure as an avatar: the id under which the travel window makes its file, see public/tailor.js. null: nothing was chosen. */
+export function kitOf(figure, wears) {
+  if (!readFigure(figure)) return null;
+  const looks = Object.values(wears ?? {})
+      .map((w) => w?.look)
+      .filter((l) => typeof l === 'string'),
+    places = new Set(
+      looks.flatMap((l) => {
+        const t = thingOf(l);
+        return t ? [t.place, ...t.covers] : [readLook(l)?.slot];
+      })
+    );
+  places.delete('hair');
+  const top = looks.find((l) => readLook(l)?.slot === 'top');
+  return { id: 'kit-' + under(writeFigure(readFigure(figure)), places) + (top ? '+' + top : '') };
 }
 /** The parts of a figure as { trunk, thigh, shin, arm, arm2, far }, each { tri, shade } like BODY in models.js, or null for the plain figure. arm2 is the right arm.
  *  lin: colours for engines that calculate in linear light, such as Three.js. */

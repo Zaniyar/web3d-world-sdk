@@ -68,6 +68,7 @@ class Link {
     this.plays = new Map();
     this.rides = new Map();
     this.sat = null;
+    this.waved = 0;
     this.online = true;
     this.inRoom = new Promise((r) => {
       this.entered = r;
@@ -81,6 +82,10 @@ class Link {
     const s = document.documentElement.style;
     s.setProperty('--web3d-corner-w', w + 'px');
     s.setProperty('--web3d-corner-h', h + 'px');
+  }
+  /** Is the visitor waving right now? The button for it is in our bar. For worlds that draw the visitor themselves, with self: true the SDK does it. */
+  get waving() {
+    return performance.now() < this.waved;
   }
   /** Three ways to share a world. All three work once "await link.inRoom" has resolved.
    *  1. Clock: time() is the same second for everyone in the room, random(name, i) the same number. Compute trams, lights and
@@ -272,6 +277,7 @@ class Link {
     }
     if (m.type === 'offer') this.pad.actions.offer = m.id ? { world: m.world, id: m.id } : null; // someone next door would take you along
     if (m.type === 'pass') this.pass = m.pass;
+    if (m.type === 'waved') this.waved = performance.now() + 2600; // as long as the others see it, see cast.js
     if (m.type === 'first') {
       this.first ??= this.pad.hear((what, id) => {
         if (what === 'down' && id === 'thing') this.port.postMessage({ type: 'quick' });

@@ -311,6 +311,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         const p = [x - eye[0], y - eye[1], z - eye[2]];
         return [0, 1, 3].map((i) => VP[i] * p[0] + VP[i + 4] * p[1] + VP[i + 8] * p[2] + VP[i + 12]);
       };
+      if (cast.self) cast.hail(cast.self, screen);
       for (const q of cast.people.values()) {
         cast.put(
           q.tag,

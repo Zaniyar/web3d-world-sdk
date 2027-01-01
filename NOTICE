@@ -5,7 +5,7 @@ Initiator and concept author: Zaniyar Jahany, https://web3d.world
 Licensed under the Apache License, Version 2.0, see LICENSE.
 
 Included from others
-  Lucide, icons "car" and "wifi-off" in sdk/cast.js
+  Lucide, icons "hand", "car" and "wifi-off" in sdk/cast.js
                                        ISC License, https://lucide.dev, full text in licenses/lucide.txt
 
 Installed by npm, not included here

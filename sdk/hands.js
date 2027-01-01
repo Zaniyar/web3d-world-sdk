@@ -568,6 +568,9 @@ export function share(items, busy = []) {
   return out;
 }
 
+/** The right arm is waving or slapping, so nothing holds it up. */
+export const busyArm = (q, now = performance.now()) => q.move?.w > 0 || now < q.wave;
+
 /** What someone brought along in their own hands: raised and lowered smoothly, out of the way in a car, while waving and while the hands are to be empty. q keeps the state, own: [{ held, side }] */
 export function brought(q, own, dt) {
   const all = (q.grips ??= new Map()),
@@ -587,7 +590,7 @@ export function brought(q, own, dt) {
       all.delete(k);
       continue;
     }
-    const busy = s.side === 'right' && !q.sit && (q.move?.w > 0 || performance.now() < q.wave);
+    const busy = s.side === 'right' && !q.sit && busyArm(q);
     if (s.v > 0) out.push({ held: s.held, side: s.side, up: busy ? 0 : soft(s.v), open: 1, model: null, own: true });
   }
   return out;
@@ -694,7 +697,7 @@ export function createHands(
         q.held = q.foreign
           ? []
           : step(q.id, q.sit, q.bare, busy(q), dt, !people.has(q.id), q.own).map((h) =>
-              h.side === 'right' && !q.sit && (q.move?.w > 0 || performance.now() < q.wave) ? { ...h, up: 0 } : h
+              h.side === 'right' && !q.sit && busyArm(q) ? { ...h, up: 0 } : h
             ); // the arm that waves or slaps moves freely
       const here = new Set(list_.map((q) => q.id));
       for (const id of people.keys()) if (id !== 'me' && !here.has(id)) people.delete(id);

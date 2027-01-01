@@ -321,8 +321,8 @@ renderer.setAnimationLoop((now) => {
     camera.aspect = innerWidth / innerHeight;
     camera.updateProjectionMatrix();
   }
-  const up = (moves?.up ?? 0) - (moves?.low ?? 0),
-    back = taxi?.seat != null ? 9 : 5; // the camera stays behind you, also when you jump and duck
+  const up = ((moves?.up ?? 0) - (moves?.low ?? 0)) * 0.3,
+    back = taxi?.seat != null ? 9 : 5; // the camera only follows a little when you jump and duck: if it went all the way, you would not see yourself jump
   if (!vr?.on && !racing) camera.position.set(me.x - Math.sin(me.a) * back, 3.2 + up, me.z - Math.cos(me.a) * back);
   if (!vr?.on && !racing) {
     camera.lookAt(me.x, 1.6 + up, me.z);
