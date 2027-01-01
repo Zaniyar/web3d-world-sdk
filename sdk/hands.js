@@ -22,6 +22,7 @@
 //   shape    optional, a shape the SDK draws by itself: 'umbrella'
 import { joints } from './models.js';
 import { posture, turned } from './avatar.js';
+import { solid } from './solid.js';
 
 const POSES = { up: [-0.2, 0.02, 1.55], front: [-0.35, 0.05, 1.1], down: [0, 0.12, 0] },
   SIDES = ['left', 'right'],
@@ -218,7 +219,8 @@ function umbrella(open) {
 const SHAPES = { umbrella: { make: umbrella, colors: { stick: () => [0.2, 0.2, 0.22] } } },
   made = new Map();
 /** What the SDK draws by itself: parts with triangles, light and colour. The cover takes the colour people have in their passport. */
-export function shapeOf(held, open, hue) {
+export function shapeOf(held, open, hue, lin = false) {
+  if (held.parts) return [{ part: 'own', d: solid(held.parts, { lin }), rgb: [1, 1, 1] }];
   const s = SHAPES[held.shape];
   if (!s) return [];
   const n = Math.round(clamp(open, 0, 1) * STEPS),
@@ -316,26 +318,28 @@ export function bentArm(d, h) {
     return { tri, shade: d.shade };
   });
 }
-/** The corners of an avatar with that arm bent, int16 x4 as in the file, or null if nothing changes. */
-export function bentAvatar(d, h) {
+/** The corners of an avatar with that arm bent, int16 x4 as in the file, or null if nothing changes. from: other positions of the same corners, such as those under a cap. */
+export function bentAvatar(d, h, from = d.position) {
   const n = stepOf(h),
     arm = h.side && armOf(d, h.side);
   if (!arm || !n || !POSES[h.held.pose][2]) return null;
   const j = h.side === 'left' ? 3 : 6,
     o = d.at[j];
-  return kept(d, h.side + h.held.pose + n, () => {
-    const out = d.position.slice();
+  return kept(from, h.side + h.held.pose + n, () => {
+    const out = from.slice();
     for (let i = 0; i < d.n; i++) {
       const s = d.skin,
         w = ((s[i * 4] === j ? s[i * 4 + 2] : 0) + (s[i * 4 + 1] === j ? s[i * 4 + 3] : 0)) / 255;
       if (!w) continue;
-      const p = [0, 1, 2].map((c) => (d.position[i * 4 + c] / 32767) * 2.6 - o[c]),
+      const p = [0, 1, 2].map((c) => (from[i * 4 + c] / 32767) * 2.6 - o[c]),
         q = folded(p, arm, angle(h, n) * w);
       for (let c = 0; c < 3; c++) out[i * 4 + c] = Math.round(clamp((q[c] + o[c]) / 2.6, -1, 1) * 32767);
     }
     return out;
   });
 }
+/** The same for everything in both hands. */
+export const bentBoth = (d, hs, from = d.position) => hs.reduce((p, h) => (h.side && bentAvatar(d, h, p)) || p, from);
 /** Moves the arm in the list of joints() so that it holds the thing. */
 export function lift(js, h) {
   if (!h.side) return js;
@@ -483,14 +487,22 @@ export function carrier({ THREE, basic }) {
         b = bentArm(d, h);
       return b === d ? source : variant(source, h.held.pose + stepOf(h), () => b.tri);
     },
-    avatar: (source, d, h) => {
-      const p = h && bentAvatar(d, h);
-      return p
-        ? variant(source, h.side + h.held.pose + stepOf(h), () => {
-            const out = new Float32Array(d.n * 3);
-            for (let i = 0; i < d.n; i++) for (let c = 0; c < 3; c++) out[i * 3 + c] = (p[i * 4 + c] / 32767) * 2.6;
-            return out;
-          })
+    avatar: (source, d, hs, from) => {
+      const p = bentBoth(d, hs, from);
+      return p !== from
+        ? variant(
+            source,
+            hs
+              .filter((h) => h.side)
+              .map((h) => h.side + h.held.pose + stepOf(h))
+              .sort()
+              .join(),
+            () => {
+              const out = new Float32Array(d.n * 3);
+              for (let i = 0; i < d.n; i++) for (let c = 0; c < 3; c++) out[i * 3 + c] = (p[i * 4 + c] / 32767) * 2.6;
+              return out;
+            }
+          )
         : source;
     },
     /** Puts the things on. bag: a Map that belongs to the person, where(h): { on: Object3D, m: 16 numbers or null }, or null to hide it */
@@ -506,11 +518,12 @@ export function carrier({ THREE, basic }) {
         else t.g.matrix.identity();
         t.g.matrixWorldNeedsUpdate = true;
         if (!h.model)
-          shapeOf(h.held, h.open, hue).forEach(({ d, rgb }, i) => {
+          shapeOf(h.held, h.open, hue, true).forEach(({ d, rgb }, i) => {
             let m = t.parts[i];
             if (!m) {
               const x = basic({ color: new THREE.Color() });
               x.vertexColors = true;
+              if (h.own) x.side = THREE.DoubleSide;
               t.mats.push(x);
               m = t.parts[i] = new THREE.Mesh(solid(d), x);
               m.frustumCulled = false;
@@ -555,6 +568,31 @@ export function share(items, busy = []) {
   return out;
 }
 
+/** What someone brought along in their own hands: raised and lowered smoothly, out of the way in a car, while waving and while the hands are to be empty. q keeps the state, own: [{ held, side }] */
+export function brought(q, own, dt) {
+  const all = (q.grips ??= new Map()),
+    first = !q.gripped;
+  q.gripped = true;
+  for (const h of own) {
+    const s = all.get(h.held.id);
+    if (!s) all.set(h.held.id, { ...h, v: first ? 1 : 0 });
+    else if (s.side !== h.side || s.held !== h.held) Object.assign(s, h, { v: 0 });
+  }
+  const out = [];
+  for (const [k, s] of all) {
+    const here = own.some((h) => h.held.id === k),
+      go = here && !q.bare && !(q.sit && s.held.rest.includes(q.sit));
+    s.v = clamp(s.v + (go ? dt / RAISE : -dt / PUT), 0, 1);
+    if (!here && !s.v) {
+      all.delete(k);
+      continue;
+    }
+    const busy = s.side === 'right' && !q.sit && (q.move?.w > 0 || performance.now() < q.wave);
+    if (s.v > 0) out.push({ held: s.held, side: s.side, up: busy ? 0 : soft(s.v), open: 1, model: null, own: true });
+  }
+  return out;
+}
+
 const LABEL = {
   take: { en: 'Take: {x}', de: '{x} nehmen', ku: '{x} bistîne' },
   leave: { en: 'Put away: {x}', de: '{x} weglegen', ku: '{x} deyne' }
@@ -583,15 +621,19 @@ export function createHands(
     people = new Map();
   let bare = false,
     told = null,
+    told2 = null,
     first = true;
   const calm = globalThis.matchMedia?.('(prefers-reduced-motion:reduce)');
   /** v runs from 0 (put away) over 1 (arm raised) to 2 (open) and back */
-  const step = (id, sit, no, taken, dt, sure) => {
+  const step = (id, sit, no, taken, dt, sure, own = []) => {
+    // whoever brought something of their own for this keeps that, and the world lends only what still has a hand
     const on = now() ?? {},
-      want = no
+      has = (d) => !!d.when && own.some((h) => h.held.when === d.when);
+    taken = [...taken, ...own.map((h) => h.side)];
+    const want = no
         ? []
         : share(
-            all.filter((d) => (!d.when || on[d.when]) && !(sit && d.rest.includes(sit))),
+            all.filter((d) => !has(d) && (!d.when || on[d.when]) && !(sit && d.rest.includes(sit))),
             taken
           ),
       mine = people.get(id) ?? people.set(id, new Map()).get(id);
@@ -636,6 +678,9 @@ export function createHands(
     get refused() {
       return bare;
     },
+    /** Is the visitor free to hold something? */ get free() {
+      return !!can();
+    },
     /** take(false): no, thank you. Everyone sees it, it holds until take() or until the visitor leaves. */
     take(yes = true) {
       if (bare === !yes) return;
@@ -648,12 +693,19 @@ export function createHands(
       for (const q of list_)
         q.held = q.foreign
           ? []
-          : step(q.id, q.sit, q.bare, busy(q), dt, !people.has(q.id)).map((h) =>
+          : step(q.id, q.sit, q.bare, busy(q), dt, !people.has(q.id), q.own).map((h) =>
               h.side === 'right' && !q.sit && (q.move?.w > 0 || performance.now() < q.wave) ? { ...h, up: 0 } : h
-            ); // the arm that waves or slaps moves freely const here = new Set(list_.map((q) => q.id)); for (const id of people.keys()) if (id !== 'me' && !here.has(id)) people.delete(id);
-      H.mine = step('me', can() ? null : 'car', bare, busy(null), dt, first);
+            ); // the arm that waves or slaps moves freely
+      const here = new Set(list_.map((q) => q.id));
+      for (const id of people.keys()) if (id !== 'me' && !here.has(id)) people.delete(id);
+      H.mine = step('me', can() ? null : 'car', bare, busy(null), dt, first, link.own?.own);
       first = false;
       lay();
+      const w = JSON.stringify(now() ?? {});
+      if (w !== told2) {
+        told2 = w;
+        link.suits?.(now() ?? {});
+      }
     },
     dispose() {
       removeEventListener('keydown', down);

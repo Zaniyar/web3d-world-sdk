@@ -49,10 +49,11 @@ export function createPresence(
     parts = Object.fromEntries(Object.entries(BODY).map(([k, v]) => [k, geo(v)])),
     whole = geo(FAR),
     shapes = new Map();
-  const paint = (hue, l = 0.66, shaded = true) => {
+  const paint = (hue, l = 0.66, shaded = true, both = false) => {
       const m = basic({ color: new THREE.Color().setHSL((hue % 360) / 360, 0.8, l) });
       m.vertexColors = shaded;
-      return m;
+      if (both) m.side = THREE.DoubleSide;
+      /* a hat is seen from below, too */ return m;
     },
     flat = (o) => {
       o.traverse((x) => {
@@ -66,7 +67,7 @@ export function createPresence(
   };
 
   function figure(q) {
-    const m = paint(q.hue),
+    const m = paint(q.hue, undefined, undefined, true),
       g = new THREE.Group(),
       near = new THREE.Group(),
       far = new THREE.Mesh(whole, m);
@@ -105,18 +106,20 @@ export function createPresence(
       }
     };
   function wear(f, q) {
-    const d = dress(q.figure, true);
+    const d = dress(q.outfit, true);
     let c = null;
     if (d) {
-      c = closet.get(q.figure);
+      c = closet.get(q.outfit);
       if (!c) {
-        const g = Object.fromEntries(['trunk', 'thigh', 'shin', 'arm', 'arm2', 'far'].map((k) => [k, geo(d[k])]));
-        closet.set(q.figure, (c = { g, n: 0, all: Object.values(g) }));
+        const g = Object.fromEntries(
+          ['trunk', 'thigh', 'shin', 'shin2', 'arm', 'arm2', 'far'].filter((k) => d[k]).map((k) => [k, geo(d[k])])
+        );
+        closet.set(q.outfit, (c = { g, n: 0, all: Object.values(g) }));
       }
       c.n++;
     }
     put(f.code);
-    f.code = q.figure;
+    f.code = q.outfit;
     f.near.children.forEach((o, i) => {
       const part = joints()[i][0];
       o.geometry = c ? partOf(c.g, part, i) : parts[part];
@@ -140,10 +143,13 @@ export function createPresence(
     if (!x || f.doll) return;
     let l = looks.get(x);
     if (!l) looks.set(x, (l = lookFor(THREE, x.d, x.bitmap)));
-    f.doll = puppet(THREE, l, basic({ color: new THREE.Color(1, 1, 1) }));
+    const white = () => basic({ color: new THREE.Color(1, 1, 1) }),
+      cloth = white();
+    cloth.vertexColors = true;
+    cloth.side = THREE.DoubleSide;
+    f.doll = puppet(THREE, l, white(), cloth);
     f.doll.of = x;
     f.doll.show = 1;
-    f.doll.look = l.geometry;
     f.g.add(f.doll.object);
   }
   const things = carrier({ THREE, basic }),
@@ -273,16 +279,18 @@ export function createPresence(
           far = d > 45 && !q.sit;
         f.near.visible = !mine && !far;
         f.far.visible = !mine && far;
-        if (!mine && f.code !== q.figure) wear(f, q);
+        if (!mine && f.code !== q.outfit) wear(f, q);
         if (!f.own) {
           bring(f, q);
           if (f.doll) {
             f.near.visible = f.far.visible = false;
+            f.doll.wear(q.hat, q.fits);
             if (f.doll.show !== q.show) {
-              const m = f.doll.object.material;
               f.doll.show = q.show;
-              m.transparent = q.show < 1;
-              m.opacity = q.show;
+              for (const m of f.doll.materials) {
+                m.transparent = q.show < 1;
+                m.opacity = q.show;
+              }
             }
           }
         }
@@ -328,12 +336,7 @@ export function createPresence(
             down: q.move.low
           });
           for (const h of hs) lift(js, h);
-          if (f.doll)
-            f.doll.object.geometry = things.avatar(
-              f.doll.look,
-              body,
-              hs.find((h) => h.side)
-            );
+          if (f.doll) f.doll.object.geometry = things.avatar(f.doll.shape.geometry, body, hs, f.doll.shape.position);
           else if (f.near.visible)
             for (const [side, i] of [
               ['left', 3],
@@ -359,8 +362,9 @@ export function createPresence(
           q.tag,
           ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98 + over(hs)) * S, q.z, 160 * S))
         );
+        if (q.tells) cast.stand(q, aim, d);
       }
-      things.equip(own.bag, link.hands?.mine ?? [], link.pass?.hue ?? 0, 1, (h) =>
+      things.equip(own.bag, [...link.own.held, ...(link.hands?.mine ?? [])], link.pass?.hue ?? 0, 1, (h) =>
         own[h.side] ? { on: own[h.side], m: null } : null
       );
       for (const [q, f] of people)

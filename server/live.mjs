@@ -79,6 +79,7 @@ export function createLive({
   ended = () => [],
   past = () => [],
   dressed = () => null,
+  outside = () => null,
   reported = () => {},
   edition = ''
 }) {
@@ -316,7 +317,12 @@ export function createLive({
       db.prepare('DELETE FROM block WHERE pass=?').run(c.pid);
       send(c, { t: 'answer', n: m.n, ok: true, count: all.length });
     } else if (m.t === 'wave') c.room.wave(c.pid);
-    else if (m.t === 'jump' || m.t === 'duck' || m.t === 'bare' || m.t === 'moves' || m.t === 'slap') {
+    else if (m.t === 'out') {
+      if (!c.hall && m.visit === c.visit.id && now() - (c.outAt ?? 0) >= 150) {
+        c.outAt = now();
+        c.room.out(c.pid, outside(c.pid, m.things));
+      }
+    } else if (m.t === 'jump' || m.t === 'duck' || m.t === 'bare' || m.t === 'moves' || m.t === 'slap') {
       const ok = c.hall ? m.visit === 'hall' : m.visit === c.visit.id,
         r = ok && c.room[m.t](c.pid, m);
       if (m.n) send(c, { t: 'answer', n: m.n, ...(r || { ok: false, error: 'not_there' }) });
@@ -677,9 +683,15 @@ export function createLive({
     if (at) c.via = { world, id };
     return at;
   }
+  /** The world someone is standing in right now. A visit alone is not enough: it stays open when a tab is closed or reloaded. */
+  const standing = (pid) => {
+    const c = byPass.get(pid);
+    return c?.pos && c.visit ? c.visit.world : null;
+  };
   return {
     refresh,
     kick,
+    standing,
     here,
     beside,
     through,

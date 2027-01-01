@@ -3,7 +3,9 @@
 // The figure a traveller has chosen in the passport: skin, hair, clothes and extras. The same one appears in every world that uses createPresence()
 // or createOverlay(). It travels as a short code such as "1a0342b10321", never as a file: nothing to download, nothing a stranger could hide in it.
 // Everything is made here from a few numbers, in the same parts as the plain figure in models.js, so every movement works with every figure.
-import { joints } from './models.js';
+import { BODY, joints } from './models.js';
+import { shelf, solid } from './solid.js';
+import { beanie, print, readLook } from './worn.js';
 
 /** What can be chosen, in the order of the code. Only ever add at the end of a list or a new field at the end: codes that exist have to keep their meaning. */
 export const CHOICES = {
@@ -220,12 +222,12 @@ const headAt = (y) => {
   return [1, 2, 3].map((i) => a[i] + (b[i] - a[i]) * t);
 };
 
-function head(k, f) {
+function head(k, f, look) {
   const S = rgb(CHOICES.skin[f.skin]),
     H = rgb(CHOICES.hairColor[f.hairColor]),
     style = CHOICES.hair[f.hair],
-    extra = CHOICES.extra[f.extra],
-    covered = extra === 'cap' || extra === 'hat';
+    extra = look && ['cap', 'hat', 'headphones'].includes(CHOICES.extra[f.extra]) ? 'none' : CHOICES.extra[f.extra],
+    covered = !!look || extra === 'cap' || extra === 'hat';
   k.lathe(
     fine(
       [
@@ -389,7 +391,8 @@ function head(k, f) {
           5
         );
     }
-  if (covered) {
+  if (look) beanie(k, look, rough);
+  else if (covered) {
     const wide = extra === 'hat',
       base = 1.705,
       rim = wide ? 0.168 : 0,
@@ -454,12 +457,14 @@ function head(k, f) {
     }
   }
 }
-function trunk(f) {
+/** Which cut of ours a piece for the upper body has. */
+const CUT = { shirt: 'tee', sweater: 'sweater', hoodie: 'hoodie' };
+function trunk(f, { head: hat, top: shirtLook }) {
   const k = kit(),
-    T = rgb(CHOICES.topColor[f.topColor]),
+    T = rgb(shirtLook?.color ?? CHOICES.topColor[f.topColor]),
     L = rgb(CHOICES.legsColor[f.legsColor]),
     S = rgb(CHOICES.skin[f.skin]),
-    top = CHOICES.top[f.top],
+    top = shirtLook ? CUT[shirtLook.shape] : CHOICES.top[f.top],
     b = 0.93 + 0.085 * f.build,
     loose = top === 'tee' || top === 'vest' ? 0 : top === 'hoodie' ? 0.014 : 0.008,
     R = (rows, g = 0) => fine(rows.map(([y, w, d, z]) => [y, w ? w * b + g : 0, d ? d * b + g : 0, z ?? 0]));
@@ -495,6 +500,7 @@ function trunk(f) {
         : (y) => (loose && y < 0.99 ? dark(T, 0.84) : T),
     24
   );
+  if (shirtLook) print(k, shirtLook, R(shirt, loose), rough);
   if (top === 'tee' || top === 'sweater')
     k.lathe(
       [
@@ -517,17 +523,18 @@ function trunk(f) {
       dark(T, 0.93),
       18
     );
-    for (const s of [-1, 1])
-      k.tube(
-        [
-          [s * 0.03, 1.462, 0.083],
-          [s * 0.034, 1.4, 0.123 * b],
-          [s * 0.032, 1.33, 0.132 * b]
-        ],
-        0.0038,
-        [0.95, 0.95, 0.93],
-        5
-      );
+    if (!shirtLook)
+      for (const s of [-1, 1])
+        k.tube(
+          [
+            [s * 0.03, 1.462, 0.083],
+            [s * 0.034, 1.4, 0.123 * b],
+            [s * 0.032, 1.33, 0.132 * b]
+          ],
+          0.0038,
+          [0.95, 0.95, 0.93],
+          5
+        );
     k.lathe(
       fine(
         [
@@ -617,7 +624,7 @@ function trunk(f) {
         6
       );
   }
-  head(k, f);
+  head(k, f, hat);
   return k;
 }
 /** A limb hangs down from its joint: rings from the top, coloured in stretches [down to y, colour, how much wider]. */
@@ -646,12 +653,12 @@ function limb(rings, parts, b, n = 12) {
   }
   return k;
 }
-function limbs(f) {
+function limbs(f, shirtLook) {
   const S = rgb(CHOICES.skin[f.skin]),
-    T = rgb(CHOICES.topColor[f.topColor]),
+    T = rgb(shirtLook?.color ?? CHOICES.topColor[f.topColor]),
     L = rgb(CHOICES.legsColor[f.legsColor]),
     F = rgb(CHOICES.shoes[f.shoes]),
-    top = CHOICES.top[f.top],
+    top = shirtLook ? CUT[shirtLook.shape] : CHOICES.top[f.top],
     legs = CHOICES.legs[f.legs],
     b = 0.94 + 0.07 * f.build;
   const thigh = [
@@ -821,33 +828,129 @@ function limbs(f) {
   return { thigh: T1, shin, left: arm(1), right: arm(-1) };
 }
 
-const made = new Map();
+const made = new Map(),
+  MOST = 10; // pieces on one body
+const thingOf = (code) => (code.startsWith('thing.') ? shelf.get(code.slice(6)) : null),
+  EXTRA = { glasses: 'face', cap: 'head', hat: 'head', headphones: 'head', backpack: 'back' };
+/** The figure under what is worn: an extra that would be in the way comes off, high hair lies flat. places: what is taken, and 'hair'. */
+export function under(code, places) {
+  const f = readFigure(code);
+  if (!f) return code;
+  if (places.has(EXTRA[CHOICES.extra[f.extra]])) f.extra = 0;
+  if (places.has('hair') && ['side', 'curls', 'afro', 'bun'].includes(CHOICES.hair[f.hair]))
+    f.hair = CHOICES.hair.indexOf('short');
+  return writeFigure(f);
+}
+const join = (a, b) => {
+    const o = new Float32Array(a.length + b.length);
+    o.set(a);
+    o.set(b, a.length);
+    return o;
+  },
+  more = (d, p) => ({ tri: join(d.tri, p.tri), shade: join(d.shade, p.shade) });
+/** The code for drawing: the figure, or the plain one in the person's colour, and the pieces they wear, one for each place. Without a piece it is just the figure. */
+export function outfit(figure, hue, ...looks) {
+  const on = {};
+  for (const l of looks) {
+    const r = typeof l === 'string' && (readLook(l) ?? (thingOf(l) && { slot: thingOf(l).place }));
+    if (r) on[r.slot] ??= l;
+  }
+  const all = Object.keys(on)
+    .sort()
+    .map((s) => on[s]);
+  return all.length ? [readFigure(figure) ? figure : 'h' + (Math.round(hue) % 360), ...all].join('+') : figure;
+}
+const CHEST = [
+  [0.94, 0.165, 0.115],
+  [1.06, 0.145, 0.1],
+  [1.2, 0.165, 0.112],
+  [1.34, 0.19, 0.115],
+  [1.43, 0.17, 0.095]
+]; // where the plain figure of models.js wears a shirt
+/** The plain figure of models.js in someone's colour, with what they wear. */
+function plain(hue, { head: hat, top: shirt }, lin) {
+  const c = [0, 8, 4].map((n) => {
+      const k = (n + hue / 30) % 12,
+        v = 0.66 - 0.272 * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+      return lin ? linear(v) : v;
+    }),
+    C = shirt && rgb(shirt.color).map((v) => (lin ? linear(v) : v)),
+    k = kit();
+  if (hat) beanie(k, hat, rough);
+  if (shirt) print(k, shirt, CHEST, rough);
+  const tint = (p, from = 9, to = 9) => ({
+    tri: p.tri,
+    shade: p.shade.map((v, i) => {
+      const t = i - (i % 9),
+        y = C ? (p.tri[t + 1] + p.tri[t + 4] + p.tri[t + 7]) / 3 : 0;
+      return v * (C && y > from && y < to ? C : c)[i % 3];
+    })
+  });
+  const extra = k.done(lin),
+    body = tint(BODY.trunk, 0.94, 1.47),
+    arm = tint(BODY.arm, shirt && shirt.shape !== 'shirt' ? -0.55 : -0.27, 1);
+  return {
+    trunk: { tri: join(body.tri, extra.tri), shade: join(body.shade, extra.shade) },
+    thigh: tint(BODY.thigh),
+    shin: tint(BODY.shin),
+    arm,
+    arm2: arm
+  };
+}
+/** One piece for the head alone, where our own figure would wear it, for bodies that are not made here. See avatar.js. */
+export function piece(code, lin = false) {
+  const l = readLook(code);
+  if (l?.shape !== 'beanie') return null;
+  const k = kit();
+  beanie(k, l, false);
+  return k.done(lin);
+}
 /** The parts of a figure as { trunk, thigh, shin, arm, arm2, far }, each { tri, shade } like BODY in models.js, or null for the plain figure. arm2 is the right arm.
  *  lin: colours for engines that calculate in linear light, such as Three.js. */
 export function dress(code, lin = false) {
-  const f = readFigure(code);
-  if (!f) return null;
+  if (typeof code !== 'string') return null;
+  const [base, ...worn] = code.split('+', 1 + MOST),
+    looks = {},
+    things = worn.map(thingOf).filter((t) => t?.parts && t.place !== 'hand'),
+    full = new Set(things.flatMap((t) => [t.place, ...t.covers]));
+  for (const w of worn) {
+    const l = readLook(w);
+    if (l && !full.has(l.slot)) looks[l.slot] ??= l;
+  }
+  const f = readFigure(things.length ? under(base, full) : base),
+    hue = !f && (things.length || Object.keys(looks).length) ? /^h(\d{1,3})$/.exec(base) : null;
+  if (!f && !hue) return null;
   const key = code + lin;
   let d = made.get(key);
   if (d) return d;
   const all = () => {
-    const l = limbs(f);
-    return {
-      trunk: trunk(f).done(lin),
-      thigh: l.thigh.done(lin),
-      shin: l.shin.done(lin),
-      arm: l.left.done(lin),
-      arm2: l.right.done(lin)
+      if (hue) return plain(Number(hue[1]), looks, lin);
+      const l = limbs(f, looks.top);
+      return {
+        trunk: trunk(f, looks).done(lin),
+        thigh: l.thigh.done(lin),
+        shin: l.shin.done(lin),
+        arm: l.left.done(lin),
+        arm2: l.right.done(lin)
+      };
+    },
+    dressed = () => {
+      const d = all();
+      for (const t of things)
+        if (t.place === 'feet') {
+          d.shin2 = more(d.shin2 ?? d.shin, solid(t.parts, { flip: true, lin }));
+          d.shin = more(d.shin, solid(t.parts, { lin }));
+        } else d.trunk = more(d.trunk, solid(t.parts, { lin }));
+      return d;
     };
-  };
   let far = null;
   d = {
-    ...all(),
+    ...dressed(),
     get far() {
       if (!far) {
         rough = true;
         try {
-          far = whole(all());
+          far = whole(dressed());
         } finally {
           rough = false;
         }
@@ -860,7 +963,8 @@ export function dress(code, lin = false) {
   return d;
 }
 /** Which part belongs to which entry of joints(): trunk, then left and right with thigh, shin and arm. */
-export const partOf = (d, part, i) => (part === 'arm' && i > 3 && d.arm2 ? d.arm2 : d[part]);
+export const partOf = (d, part, i) =>
+  part === 'arm' && i > 3 && d.arm2 ? d.arm2 : part === 'shin' && i > 3 && d.shin2 ? d.shin2 : d[part];
 /** Standing still in one piece, for figures far away. */
 function whole(d) {
   const n = joints().reduce((s, [p], i) => s + partOf(d, p, i).tri.length, 0),

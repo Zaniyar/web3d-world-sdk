@@ -3,9 +3,9 @@
 // The same as scene.js for worlds without Three.js: people, vehicles from other versions of this place and the portal on a clear layer over the world.
 // The world only says where its camera is. The layer cannot see the world's depth, so walls hide nobody unless the world answers "hidden".
 import { Cast } from './cast.js';
-import { matrices, Rack } from './avatar.js';
+import { crown, flattens, matrices, Rack, wornOf } from './avatar.js';
 import { dress, partOf } from './figure.js';
-import { bentArm, bentAvatar, fit, gripAt, lift, over, shapeOf } from './hands.js';
+import { bentArm, bentBoth, fit, gripAt, lift, over, shapeOf } from './hands.js';
 import { BODY, FAR, joints, model, ring } from './models.js';
 
 const VS = `#version 300 es
@@ -143,7 +143,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     gl.drawArrays(s.line ? gl.LINES : gl.TRIANGLES, 0, s.n);
   };
   /** Draws one avatar. The program is only built when somebody wears one. */
-  function dolls(x, M, VP, js, a, h = null) {
+  function dolls(x, M, VP, js, a, code, things, hs) {
     if (!doll) {
       const pr = gl.createProgram();
       make(gl.VERTEX_SHADER, VA, pr);
@@ -194,16 +194,18 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
       doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(112), bent: new Map() }));
     }
-    const other = h && bentAvatar(x.d, h);
+    const on = wornOf(x.d, code, things),
+      base = flattens(x.d, code, things) ? crown(x.d).position : x.d.position,
+      pos = bentBoth(x.d, hs, base);
     let vao = l.vao;
-    if (other) {
-      vao = l.bent.get(other);
+    if (pos !== x.d.position) {
+      vao = l.bent.get(pos);
       if (!vao) {
-        l.bent.set(other, (vao = gl.createVertexArray()));
+        l.bent.set(pos, (vao = gl.createVertexArray()));
         gl.bindVertexArray(vao);
         const b = gl.createBuffer();
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
-        gl.bufferData(gl.ARRAY_BUFFER, other, gl.STATIC_DRAW);
+        gl.bufferData(gl.ARRAY_BUFFER, pos, gl.STATIC_DRAW);
         [
           [b, 3, gl.SHORT, true, 8],
           [l.bufs[1], 2, gl.UNSIGNED_SHORT, true, 4],
@@ -217,7 +219,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, l.bufs[4]);
         l.bufs.push(b);
       }
-    } // the same avatar with an arm bent for what it holds
+    } // the same corners with the hair under the cap or an arm bent for what it holds: only the positions differ
     gl.useProgram(doll.pr);
     gl.uniformMatrix4fv(doll.at.VP, false, VP);
     gl.uniformMatrix4fv(doll.at.M, false, M);
@@ -228,7 +230,11 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     gl.bindVertexArray(vao);
     gl.drawElements(gl.TRIANGLES, x.d.t * 3, gl.UNSIGNED_SHORT, 0);
     gl.useProgram(prog);
-    return true;
+    for (const p of on) {
+      draw(shape(p), mul(M, l.B.slice(p.joint * 16, p.joint * 16 + 16)), [1, 1, 1], a);
+      drawn.caps++;
+    }
+    return on;
   }
   /** Eye point and a matrix that looks from there. Everything is drawn relative to the eye, so far-off coordinates stay exact. */
   function look() {
@@ -276,7 +282,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
   }
   let clear = true,
     kept = new Set();
-  const drawn = { people: 0, rides: 0, avatars: 0, held: 0 };
+  const drawn = { people: 0, rides: 0, avatars: 0, caps: 0, held: 0 };
   return {
     canvas,
     cast,
@@ -289,7 +295,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
         [eye, VP] = look();
-      drawn.people = drawn.rides = drawn.avatars = drawn.held = 0;
+      drawn.people = drawn.rides = drawn.avatars = drawn.caps = drawn.held = 0;
       const screen = (x, y, z, far) => {
         const p = [x - eye[0], y - eye[1], z - eye[2]],
           w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15];
@@ -298,16 +304,21 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
           v = (VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13]) / w;
         return Math.abs(u) > 1.1 || Math.abs(v) > 1.1 ? [null] : [(u + 1) / 2, (1 - v) / 2];
       };
-      for (const q of cast.people.values())
+      const aim = (x, y, z) => {
+        const p = [x - eye[0], y - eye[1], z - eye[2]];
+        return [0, 1, 3].map((i) => VP[i] * p[0] + VP[i + 4] * p[1] + VP[i + 8] * p[2] + VP[i + 12]);
+      };
+      for (const q of cast.people.values()) {
         cast.put(
           q.tag,
           ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98 + over(q.held ?? [])) * S, q.z, 160 * S))
         );
+        if (q.tells)
+          if (hidden(q.x, q.y + 1.2 * S, q.z)) q.at = null;
+          else cast.stand(q, aim, Math.hypot(q.x - eye[0], q.z - eye[2]) / S);
+      }
       for (const r of cast.rides.values()) cast.mark(r, ...screen(r.x, r.y + 0.8 * S, r.z, 60 * S));
-      cast.dots((x, y, z) => {
-        const p = [x - eye[0], y - eye[1], z - eye[2]];
-        return [0, 1, 3].map((i) => VP[i] * p[0] + VP[i + 4] * p[1] + VP[i + 8] * p[2] + VP[i + 12]);
-      }, me);
+      cast.dots(aim, me);
       const p = cast.portal,
         c = cast.gate;
       for (const b of cast.passages.values())
@@ -391,7 +402,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         if (d > 1500 || q.out >= 1 || hidden(q.x, q.y + 1.2 * S, q.z)) continue;
         const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
           M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, q.sit ? 0 : q.move.sway, S),
-          own = dress(q.figure),
+          own = dress(q.outfit),
           rgb = own ? [1, 1, 1] : hsl(q.hue, 0.8, 0.66);
         clear = false;
         drawn.people++;
@@ -418,17 +429,9 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
               draw(shape(d), mul(M, gripAt(js, h, x?.d)), rgb, q.show);
               drawn.held++;
             }
-        if (
-          x &&
-          dolls(
-            x,
-            M,
-            VP,
-            js,
-            q.show,
-            hs.find((h) => h.side)
-          )
-        ) {
+        const got = x && dolls(x, M, VP, js, q.show, q.hat, q.fits, hs);
+        if (got) {
+          for (const p of got) worn.add(p.tri);
           drawn.avatars++;
           continue;
         }

@@ -6,15 +6,17 @@
 //
 // Layout, little endian: "W3AV", length of the JSON header, header (padded to 4), then for all n corners position (int16 x4),
 // texture (uint16 x2), joints and weights (uint8 x4), light (uint8 x4), then t triangles (uint16 x3, padded to 4), then the picture.
+import { shelf, solid } from './solid.js';
 import { joints } from './models.js';
+import { piece } from './figure.js';
 
 export const MOST = { bytes: 1000000, corners: 30000, triangles: 20000, picture: 1024, near: 12, far: 45 };
 /** The joints in the order in which joints() in models.js names them. L is the left side of the figure, +x. */
 export const JOINTS = ['trunk', 'thighL', 'shinL', 'armL', 'thighR', 'shinR', 'armR'];
-/** Optional points of the standing figure, in metres. Nothing uses them yet: they are there so that a hat or shoes can be put on later. */
+/** Optional points of the standing figure, in metres. The head is where a cap goes on, see crown(). The others are for later. */
 export const MARKS = ['head', 'handL', 'handR', 'footL', 'footR'];
-const REACH = 2.6,
-  HIP = 0.92,
+export const REACH = 2.6;
+const HIP = 0.92,
   TYPES = { 'image/webp': 1, 'image/png': 1 };
 const no = (why) => {
   throw Object.assign(new Error('avatar: ' + why), { code: 'bad_avatar', why });
@@ -192,6 +194,196 @@ export function posture(d, js) {
   return out;
 }
 
+/** Where a cap sits on this head, and the corners of the avatar with the hair tucked in under it: { at, size, position }, or null if there is no head to find.
+ *  Heads and hair come in every size, so it is measured on the mesh itself: in thin slices, from the outermost point on each side. Counting points instead would let
+ *  dense hair at the back outweigh a forehead made of a few triangles. The middle slice decides, so a loose strand does not. */
+export function crown(d) {
+  if (d.crown !== undefined) return d.crown;
+  d.crown = null;
+  const u = REACH / 32767,
+    p = d.position,
+    base = d.marks.head?.[1] ?? d.tall * 0.865,
+    cx = d.marks.head?.[0] ?? d.at[0][0],
+    own = [];
+  let top = 0;
+  for (let i = 0; i < d.n; i++)
+    if (
+      p[i * 4 + 1] * u > base &&
+      [0, 1].reduce((s, k) => s + (d.skin[i * 4 + k] ? 0 : d.skin[i * 4 + 2 + k]), 0) > 127
+    ) {
+      own.push(i);
+      if (Math.abs(p[i * 4] * u - cx) < (d.tall - base) * 0.3) top = Math.max(top, p[i * 4 + 1] * u);
+    }
+  const H = top - base;
+  if (own.length < 12 || !(H > 0.06 && H < 0.9)) return null;
+  const Y = top - 0.4 * H,
+    band = own.filter((i) => p[i * 4 + 1] * u > Y - 0.05 * H && p[i * 4 + 1] * u < Y + 0.25 * H);
+  if (band.length < 6) return null;
+  const at = (list, q) => list.sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * q))],
+    rows = Array.from({ length: 6 }, () => []);
+  for (const i of band) rows[Math.min(5, Math.floor((p[i * 4 + 1] * u - Y + 0.05 * H) / (0.05 * H)))].push(i);
+  const edge = (k, side, near = () => true) => {
+      const l = rows
+        .map((r) => r.filter(near).map((i) => p[i * 4 + k] * u * side))
+        .filter((r) => r.length)
+        .map((r) => r.reduce((a, b) => Math.max(a, b)));
+      return l.length ? at(l, 0.5) * side : null;
+    },
+    mid = (i) => Math.abs(p[i * 4] * u - cx) < 0.22 * H;
+  const front = edge(2, 1, mid) ?? edge(2, 1),
+    back = edge(2, -1, mid) ?? edge(2, -1),
+    cz = (front + back) / 2,
+    within = (v, lo, hi) => Math.max(lo * H, Math.min(hi * H, v));
+  const size = [
+    (within(Math.max(edge(0, 1) - cx, cx - edge(0, -1)), 0.3, 0.56) * 1.06) / 0.109,
+    H / 0.222,
+    (within((front - back) / 2, 0.34, 0.62) * 1.06) / 0.126
+  ];
+  size[0] = Math.min(size[0], size[2] * 1.2);
+  /* bows and pigtails at the sides are not the head */ const position = d.position.slice();
+  for (const i of own) {
+    const x = p[i * 4] * u - cx,
+      z = p[i * 4 + 2] * u - cz,
+      y = (p[i * 4 + 1] * u - Y) / size[1];
+    if (y < 0.004) continue;
+    const s = Math.min(1, Math.max(0, (y - 0.03) / 0.138)) ** (1 / 0.95),
+      room = 0.92 * Math.cos(Math.asin(s)) ** 0.6,
+      far = Math.hypot(x / (0.109 * size[0]), z / (0.126 * size[2])),
+      k = far > room ? room / far : 1;
+    position[i * 4] = Math.round((cx + x * k) / u);
+    position[i * 4 + 1] = Math.round((Y + Math.min(y, 0.15) * size[1]) / u);
+    position[i * 4 + 2] = Math.round((cz + z * k) / u);
+  }
+  return (d.crown = { at: [cx, Y, cz], size, position });
+}
+/** The cap for this head, in the coordinates of the standing avatar: { tri, shade }, or null. Kept with the avatar. */
+export function capOf(d, code, lin = false) {
+  if (!code) return null;
+  const all = (d.caps ??= new Map()),
+    key = code + lin;
+  if (all.has(key)) return all.get(key);
+  const c = crown(d),
+    p = c && piece(code, lin);
+  let cap = null;
+  if (p) {
+    const tri = new Float32Array(p.tri.length);
+    for (let i = 0; i < tri.length; i += 3) {
+      tri[i] = c.at[0] + p.tri[i] * c.size[0];
+      tri[i + 1] = c.at[1] + (p.tri[i + 1] - 1.688) * c.size[1];
+      tri[i + 2] = c.at[2] + (p.tri[i + 2] + 0.004) * c.size[2];
+    }
+    cap = { tri, shade: p.shade };
+  }
+  if (all.size >= 12) all.delete(all.keys().next().value);
+  all.set(key, cap);
+  return cap;
+}
+
+/** Our own figure at the places where things are worn: [middle height, half width, half depth, middle in depth]. */
+const OURS = { neck: [1.46, 0.08, 0.082, 0], back: [1.25, 0.18, 0.115, 0], waist: [0.985, 0.165, 0.116, 0] },
+  KNEE = { left: 2, right: 5 },
+  HIPS = 0.92,
+  SHOULDERS = 1.42;
+/** How a thing made for our figure has to be moved and stretched for this body: { joint, at, from, size }, or null when the body has no such place. */
+export function fitOf(d, place, side = 'left') {
+  const all = (d.places ??= {}),
+    key = place === 'feet' ? place + side : place;
+  if (key in all) return all[key];
+  all[key] = null;
+  const u = REACH / 32767,
+    p = d.position,
+    mid = (l, q) => l.sort((a, b) => a - b)[Math.min(l.length - 1, Math.floor(l.length * q))],
+    held = (i, j) =>
+      (d.skin[i * 4] === j ? d.skin[i * 4 + 2] : 0) + (d.skin[i * 4 + 1] === j ? d.skin[i * 4 + 3] : 0) > 127,
+    limit = (v) => Math.max(0.35, Math.min(3, v));
+  if (place === 'head' || place === 'face') {
+    const c = crown(d);
+    return (all[key] = c && {
+      joint: 0,
+      at: c.at,
+      from: [0, 1.688, -0.004],
+      size: c.size.map((v, i) => (i === 1 ? v : v * 0.98))
+    });
+  }
+  if (place === 'feet') {
+    const j = KNEE[side],
+      own = [];
+    let low = Infinity;
+    for (let i = 0; i < d.n; i++)
+      if (held(i, j)) {
+        own.push(i);
+        low = Math.min(low, p[i * 4 + 1] * u);
+      }
+    const foot = own.filter((i) => p[i * 4 + 1] * u < low + 0.045 * d.tall);
+    if (foot.length < 6 || !(d.at[j][1] - low > 0.08 * d.tall)) return null; // a foot of its own is needed, a stump or a long gown has none
+    const xs = foot.map((i) => p[i * 4] * u),
+      zs = foot.map((i) => p[i * 4 + 2] * u),
+      half = (l) => (Math.max(...l) - Math.min(...l)) / 2,
+      at = (l) => (Math.max(...l) + Math.min(...l)) / 2;
+    return (all[key] = {
+      joint: j,
+      at: [at(xs), low, at(zs)],
+      from: [0, -0.487, 0.05],
+      size: [limit((half(xs) * 1.1) / 0.05), limit((d.at[j][1] - low) / 0.487), limit((half(zs) * 1.06) / 0.132)]
+    });
+  }
+  const o = OURS[place];
+  if (!o) return null;
+  const hips = d.at[1][1],
+    tall = (d.at[3][1] - hips) / (SHOULDERS - HIPS);
+  if (!(tall > 0.15 && tall < 3)) return null;
+  const y = hips + (o[0] - HIPS) * tall,
+    band = [];
+  for (let i = 0; i < d.n; i++)
+    if (held(i, 0) && Math.abs(p[i * 4 + 1] * u - y) < 0.035 * tall * (place === 'back' ? 3 : 1)) band.push(i);
+  if (band.length < 6) return null;
+  const zs = band.map((i) => p[i * 4 + 2] * u),
+    back = mid([...zs], 0.08),
+    front = mid([...zs], 0.92),
+    cx = d.at[0][0],
+    wide = limit(
+      (mid(
+        band.map((i) => Math.abs(p[i * 4] * u - cx)),
+        0.92
+      ) *
+        1.06) /
+        o[1]
+    ),
+    deep = limit((((front - back) / 2) * 1.08) / o[2]);
+  return (all[key] = { joint: 0, at: [cx, hips, (front + back) / 2], from: [0, HIPS, o[3]], size: [wide, tall, deep] });
+}
+/** Everything worn on this body, in the coordinates of the standing avatar: [{ joint, tri, shade }]. cap: a code for the head, things: codes of described things. Kept with the avatar. */
+export function wornOf(d, cap, things = [], lin = false) {
+  if (!cap && !things.length) return [];
+  const all = (d.worn ??= new Map()),
+    key = [cap, ...things, lin].join('+');
+  if (all.has(key)) return all.get(key);
+  const out = [],
+    c = capOf(d, cap, lin);
+  if (c) out.push({ joint: 0, tri: c.tri, shade: c.shade });
+  for (const code of things) {
+    const t = shelf.get(code.slice(6));
+    if (!t?.parts || t.held) continue;
+    for (const side of t.place === 'feet' ? ['left', 'right'] : ['left']) {
+      const f = fitOf(d, t.place, side);
+      if (!f) continue;
+      const s = solid(t.parts, { flip: side === 'right', lin }),
+        tri = new Float32Array(s.tri.length);
+      for (let i = 0; i < tri.length; i++) {
+        const k = i % 3;
+        tri[i] = f.at[k] + (s.tri[i] - f.from[k]) * f.size[k];
+      }
+      out.push({ joint: f.joint, tri, shade: s.shade });
+    }
+  }
+  if (all.size >= 12) all.delete(all.keys().next().value);
+  all.set(key, out);
+  return out;
+}
+/** Does something worn press the hair flat? */
+export const flattens = (d, cap, things = []) =>
+  !!crown(d) && ((!!cap && !!capOf(d, cap)) || things.some((c) => shelf.get(c.slice(6))?.covers.includes('hair')));
+
 /** For Three.js: a mesh with its skeleton. material is an unlit material of the world, the picture is set here. Several people may share look. */
 export function lookFor(THREE, d, bitmap) {
   const g = new THREE.BufferGeometry(),
@@ -222,17 +414,32 @@ export function lookFor(THREE, d, bitmap) {
   map.generateMipmaps = true;
   map.minFilter = THREE.LinearMipmapLinearFilter;
   map.needsUpdate = true;
+  let tucked = null;
   return {
     d,
     geometry: g,
     map,
+    /** the same mesh with the hair under the cap */ get tucked() {
+      if (!tucked) {
+        tucked = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(g.attributes)) tucked.setAttribute(k, a);
+        tucked.setIndex(g.index);
+        const p = crown(d).position,
+          to = new Float32Array(n * 3);
+        for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) to[i * 3 + c] = (p[i * 4 + c] / 32767) * REACH;
+        tucked.setAttribute('position', new THREE.BufferAttribute(to, 3));
+      }
+      return tucked;
+    },
     dispose() {
       g.dispose();
+      tucked?.dispose();
       map.dispose();
     }
   };
 }
-export function puppet(THREE, look, material) {
+/** cloth: a second unlit material of the world for what the avatar wears, white, with vertex colours. */
+export function puppet(THREE, look, material, cloth = null) {
   material.map = look.map;
   material.vertexColors = true;
   if (look.d.cut) material.alphaTest = 0.5;
@@ -254,8 +461,47 @@ export function puppet(THREE, look, material) {
     new THREE.Matrix4()
   );
   object.frustumCulled = false;
+  let on = [],
+    key = '',
+    flat = false;
+  const off = () => {
+    for (const m of on) {
+      m.removeFromParent();
+      m.geometry.dispose();
+    }
+    on = [];
+    flat = false;
+    object.geometry = look.geometry;
+  };
   return {
     object,
+    materials: cloth ? [material, cloth] : [material],
+    /** The mesh without anything in the hands, and its corners as in the file. */
+    get shape() {
+      return flat
+        ? { geometry: look.tucked, position: crown(look.d).position }
+        : { geometry: look.geometry, position: look.d.position };
+    },
+    /** Puts on a cap (a code of worn.js or null) and described things, instead of what was on before. */
+    wear(cap, things = []) {
+      const next = [cap, ...things].join('+');
+      if (!cloth || next === key) return;
+      key = next;
+      off();
+      for (const p of wornOf(look.d, cap, things, true)) {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(p.tri, 3));
+        g.setAttribute('color', new THREE.BufferAttribute(p.shade, 3));
+        const m = new THREE.Mesh(g, cloth),
+          [x, y, z] = look.d.at[p.joint];
+        m.frustumCulled = false;
+        m.position.set(-x, -y, -z);
+        bones[p.joint].add(m);
+        on.push(m);
+      }
+      flat = flattens(look.d, cap, things);
+      if (flat) object.geometry = look.tucked;
+    },
     pose(js) {
       posture(look.d, js).forEach(([x, y, z, a, b], i) => {
         bones[i].position.set(x, y, z);
@@ -263,8 +509,10 @@ export function puppet(THREE, look, material) {
       });
     },
     dispose() {
+      off();
       object.skeleton.dispose();
       material.dispose();
+      cloth?.dispose();
     }
   };
 }

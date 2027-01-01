@@ -173,6 +173,18 @@ class Link {
   action(id, what) {
     return this.pad.actions.add(id, what);
   }
+  /** What is true in your world right now, such as { rain: true }, { sun: true }, { cold: true } or { dark: true }. Things that visitors own for such a moment then come out by themselves.
+   *  Take it from the shared clock. createHands() reports what you give it in now(), so you only need this without it. */
+  suits(words) {
+    this.port.postMessage({
+      type: 'suits',
+      words: Object.fromEntries(
+        Object.entries(words ?? {})
+          .filter(([k, v]) => v === true && /^[a-z][a-z0-9-]{0,31}$/.test(k))
+          .slice(0, 12)
+      )
+    });
+  }
   /** Everything on the move around here, including what people drive in other versions of this place. thing.foreign says which. */
   movers() {
     return [...this.rides.values()];
@@ -260,6 +272,12 @@ class Link {
     }
     if (m.type === 'offer') this.pad.actions.offer = m.id ? { world: m.world, id: m.id } : null; // someone next door would take you along
     if (m.type === 'pass') this.pass = m.pass;
+    if (m.type === 'first') {
+      this.first ??= this.pad.hear((what, id) => {
+        if (what === 'down' && id === 'thing') this.port.postMessage({ type: 'quick' });
+      });
+      this.pad.add(m.label ? [{ id: 'thing', label: m.label }] : [], 'thing');
+    } // what suits best right now, as a button on the visitor's phone
     if (m.type === 'corner') this.setCorner(m.w, m.h);
     if (m.type === 'peers') this.peers = m.peers;
     if (m.type === 'thing' && this.room) this.takeRide(m);

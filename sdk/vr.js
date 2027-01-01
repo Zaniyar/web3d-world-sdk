@@ -519,6 +519,21 @@ export function createVR(
       const t = P.clone().sub(o).dot(d);
       return t > 0 && t < 14 * S && ray.ray.distanceToPoint(P) < sizeOf(what)[2] * 0.36 * S ? t : 0;
     };
+    let who = null;
+    for (const q of cast.people.values()) {
+      if (!q.tells || q.out > 0.5) continue;
+      P.set(q.x, q.y + (q.sit ? 0.7 : 1.2) * S, q.z);
+      const t = P.clone().sub(o).dot(d);
+      if (
+        t > 0.3 * S &&
+        t < 14 * S &&
+        (!who || t < who.far) &&
+        Math.abs(o.y + d.y * t - P.y) < 0.75 * S &&
+        Math.hypot(o.x + d.x * t - q.x, o.z + d.z * t - q.z) < 0.34 * S
+      )
+        who = { kind: 'person', id: q.id, far: t };
+    }
+    if (who) return who;
     if (cast.offer)
       for (const r of cast.rides.values())
         if (r.thing.world === cast.offer.world && r.thing.id === cast.offer.id) {
@@ -539,6 +554,7 @@ export function createVR(
     else if (t.kind === 'disc') show(!shown);
     else if (t.kind === 'portal') link.portal();
     else if (t.kind === 'use') use();
+    else if (t.kind === 'person') link.port.postMessage({ type: 'person', id: t.id, vr: true });
     else if (t.kind === 'ride') {
       const f = cast.offer;
       link.port.postMessage({ type: 'ride', world: f.world, id: f.id, vr: true });

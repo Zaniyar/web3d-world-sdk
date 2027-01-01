@@ -10,6 +10,8 @@ import { packPoses } from '../sdk/wire.js';
 import { Things } from './things.mjs';
 import { courseKey } from '../sdk/course.js';
 import { noBest } from './best.mjs';
+import { idOf } from '../sdk/item.js';
+import { plainLook } from '../sdk/worn.js';
 
 /** Metres per second on foot, by bike, by car and in the air, generously. */
 const PACE = { walk: 14, sit: 14, ride: 14, bike: 28, car: 90, fly: 320 };
@@ -120,7 +122,8 @@ export class Room {
       awayAt: 0,
       slap: false,
       duck: false,
-      bare: false
+      bare: false,
+      out: null
     });
     if (pos) this.known(s);
     const sat = this.rides.seatOf(s);
@@ -149,9 +152,13 @@ export class Room {
     Object.assign(s, { name, hue, figure, wears });
     this.known(s);
   }
+  /** What the creator says about shops in this world: true, false, or undefined if they said nothing. */
+  sells(world) {
+    return this.worlds.get(world)?.shops;
+  }
   known(s) {
     for (const o of this.seats.values())
-      if (o !== s && o.here && o.seen.has(s.id)) o.send({ t: 'who', who: [who(s, o.world)] });
+      if (o !== s && o.here && o.seen.has(s.id)) o.send({ t: 'who', who: [who(s, o.world, this.sells(o.world))] });
   }
   /** Another version of the same place, without leaving the room. */
   dress(pid, world) {
@@ -345,6 +352,15 @@ export class Room {
     this.known(s);
   }
   /** Whoever wants nothing in their hand, see sdk/hands.js. Only for as long as they are here, nothing is stored. */
+  /** What comes out by itself for a while, such as an umbrella in the rain. mine: what the server found among the things of this person. Not stored. */
+  out(pid, mine) {
+    const s = this.seats.get(pid),
+      t = this.now();
+    if (!s?.here || JSON.stringify(s.out) === JSON.stringify(mine) || (mine && t - (s.outAt ?? -1e9) < 100)) return;
+    s.out = mine;
+    s.outAt = t;
+    this.known(s);
+  }
   bare(pid, { on }) {
     const s = this.seats.get(pid),
       t = this.now();
@@ -582,7 +598,7 @@ export class Room {
       near.forEach(([, o], i) => {
         const was = s.seen.get(o.id),
           key = o.world;
-        if (!was || was.key !== key) fresh.push(who(o, s.world));
+        if (!was || was.key !== key) fresh.push(who(o, s.world, this.sells(s.world)));
         if (
           !was ||
           was.key !== key ||
@@ -634,20 +650,40 @@ export class Room {
     };
   }
 }
-/** What someone wears, by place on the body. So far there is only 'body', the whole avatar. Each piece says who made it and where it comes from.
+/** What someone wears, by place on the body. 'body' is the whole avatar, 'head' a single piece that is drawn from a code (sdk/worn.js). Each says who made it and where it comes from.
+ *  Nobody's world is an advertising space: a piece is drawn without lettering (look) unless the creator allows it (connect.shops: true). Where it is from and how it
+ *  really looks (full) is for whoever taps the person. With connect.shops: false only the clothing is left and nothing about a shop.
  *  only: the creator lets it be seen in their own world and nowhere else. */
-const worn = (s, seenIn) => {
-  const out = Object.entries(s.wears ?? {})
+const bare = (look) => (idOf(look) ? look : plainLook(look)); // a thing that describes itself carries no advertising
+export const worn = (s, seenIn, shops) => {
+  const out = Object.entries({ ...(s.bare ? null : s.out), ...s.wears })
     .filter(([, p]) => !p.only || (p.only === s.world && p.only === seenIn))
-    .map(([slot, { id, name, by, world }]) => [slot, { id, name, by, world }]);
+    .map(([slot, { id, name, by, world, look, shop, item, how }]) => [
+      slot,
+      !look
+        ? { id, name, by, world }
+        : shops === false
+          ? { look: bare(look) }
+          : {
+              id,
+              name,
+              by,
+              world,
+              look: shops ? look : bare(look),
+              ...(!shops && !idOf(look) && { full: look }),
+              shop,
+              item,
+              how
+            }
+    ]);
   return out.length ? Object.fromEntries(out) : null;
 };
-const who = (s, seenIn) => ({
+const who = (s, seenIn, shops) => ({
   id: s.id,
   name: s.name,
   hue: s.hue,
   figure: s.figure ?? null,
-  wears: worn(s, seenIn),
+  wears: worn(s, seenIn, shops),
   world: s.world,
   lost: !!s.lostAt,
   duck: !!s.duck,

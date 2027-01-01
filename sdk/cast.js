@@ -6,6 +6,11 @@
 import { covers } from './area.js';
 import { dirOf } from './geo.js';
 import { seatAt, sizeOf, STAR } from './models.js';
+import { outfit } from './figure.js';
+import { brought } from './hands.js';
+import { idOf, readItem } from './item.js';
+import { shelf } from './solid.js';
+import { readLook } from './worn.js';
 import { HIT, LAND, moveOf } from './moves.js';
 import { Play } from './play.js';
 
@@ -37,6 +42,7 @@ export class Cast {
       people: new Map(),
       rides: new Map(),
       passages: new Map(),
+      asked: new Map(),
       rift: null,
       portal: null,
       gate: null
@@ -99,7 +105,11 @@ export class Cast {
         }
       ]
     ];
-    // Tapping a car next door that has a free seat asks to ride along. It only listens, so your own controls keep every event.
+    // Tapping a car next door that has a free seat asks to ride along, tapping a person asks what they wear. It only listens, so your own controls keep every event.
+    this.down = (e) => {
+      this.from = [e.clientX, e.clientY];
+    };
+    addEventListener('pointerdown', this.down, true);
     this.tap = (e) => {
       const r =
         this.offer &&
@@ -110,8 +120,11 @@ export class Cast {
           Math.max(48, (innerHeight * 1.6) / Math.max(1, r.far))
       )
         link.port.postMessage({ type: 'ride', world: this.offer.world, id: this.offer.id });
+      else this.meet(e);
     };
     addEventListener('click', this.tap);
+    this.hooks.push(['pass', () => this.dressMe()]);
+    this.dressMe();
     for (const [n, f] of this.hooks) link.on(n, f);
     if (link.passages) this.passed(link.passages, true);
     if (link.rift) this.torn(link.rift);
@@ -197,6 +210,46 @@ export class Cast {
       e.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(${right ? 'calc(-100% + 5px)' : '-5px'}, -50%)`; // the dot itself marks the direction, the name hangs on the inner side
     }
   }
+  /** Where someone is on the screen, head and feet, for tapping them. aim: see dots(); far: how many metres away. The feet may well be below the edge. */
+  stand(q, aim, far) {
+    const S = this.S,
+      [x, y, w] = aim(q.x, q.y + (q.sit ? 1.1 : 1.85) * S, q.z),
+      [, v, w2] = aim(q.x, q.y, q.z);
+    q.at = !(w > 0 && w2 > 0) || q.out > 0.5 ? null : [(x / w + 1) / 2, (1 - y / w) / 2, (1 - v / w2) / 2, far];
+  }
+  /** A tap on somebody. Only people who wear something there is a word about: otherwise the tap is entirely your world's.
+   *  Dragging to look around, your own buttons and the middle of a game never count. */
+  meet(e) {
+    const from = this.from ?? [e.clientX, e.clientY],
+      lock = !!document.pointerLockElement;
+    if (
+      e.defaultPrevented ||
+      this.play.busy ||
+      (!lock && Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 8) ||
+      e.target?.closest?.('a,button,input,select,textarea,label,dialog,[role=button]')
+    )
+      return;
+    const x = lock ? innerWidth / 2 : e.clientX,
+      y = lock ? innerHeight / 2 : e.clientY;
+    let best = null;
+    for (const q of this.people.values()) {
+      if (!q.tells || !q.at || q.at[3] > (lock ? 5 : 40)) continue;
+      const [u, v, w, far] = q.at,
+        top = v * innerHeight,
+        foot = w * innerHeight,
+        tall = foot - top,
+        pad = Math.max(0, 24 - tall / 2);
+      if (
+        tall > 0 &&
+        Math.abs(x - u * innerWidth) < Math.max(22, tall * 0.2) &&
+        y > top - pad &&
+        y < foot + pad &&
+        (!best || far < best.at[3])
+      )
+        best = q;
+    }
+    if (best) this.link.port.postMessage({ type: 'person', id: best.id, x: x / innerWidth, y: y / innerHeight });
+  }
   /** Where a vehicle from next door is on the screen, for tapping it. */
   mark(r, u, v) {
     r.at = u === null ? null : [u, v];
@@ -268,6 +321,8 @@ export class Cast {
         hue: p.hue,
         figure: typeof p.figure === 'string' ? p.figure : null,
         body: q.body?.id === p.wears?.body?.id ? q.body : (p.wears?.body ?? null),
+        on: p.wears ?? null,
+        tells: Object.values(p.wears ?? {}).some((w) => w.by),
         lost: !!p.lost,
         bare: !!p.bare,
         mode: p.mode,
@@ -277,6 +332,7 @@ export class Cast {
         ty: foreign ? this.ground(tx, tz, p.h * S) : p.h * S,
         turn: p.bearing
       });
+      this.clothe(q);
       const away = foreign && !!link.cfg.bounds && !covers(link.cfg, p.lat, p.lon);
       if (!away) {
         q.met = true;
@@ -296,6 +352,78 @@ export class Cast {
         q.dot?.remove();
         this.people.delete(id);
       }
+  }
+  /** Puts together what someone wears. Things are described by data that the travel window fetches, each one only once. Until it is here they stand there without it. */
+  clothe(q) {
+    const on = q.on ?? {},
+      looks = [],
+      own = [];
+    for (const [spot, w] of Object.entries(on)) {
+      const id = idOf(w?.look);
+      if (!id) {
+        if (spot === 'head' || spot === 'top') looks.push(w?.look);
+        continue;
+      }
+      const t = shelf.get(id);
+      if (!t) {
+        this.fetch(id);
+        continue;
+      }
+      if (t.held) {
+        if (spot === 'left' || spot === 'right') own.push({ held: t.held, side: spot });
+      } else looks.push(t.look ?? w.look);
+    }
+    q.outfit = outfit(q.figure, q.hue, ...looks);
+    q.own = own;
+    q.hat = looks.find((l) => readLook(l)?.slot === 'head') ?? null;
+    q.fits = looks.filter((l) => idOf(l));
+  }
+  /** The visitor's own things, for worlds that draw the visitor: link.own is { outfit, own, held }. outfit goes into dress() of figure.js, held is what is in the hands right now. */
+  dressMe() {
+    const p = this.link.pass,
+      me = (this.link.own ??= { id: 'me', held: [], own: [] });
+    if (!p) return;
+    Object.assign(me, { figure: p.figure ?? null, hue: p.hue ?? 0, on: p.wears ?? null });
+    this.clothe(me);
+  }
+  fetch(id) {
+    const x = this.asked.get(id);
+    if (x && (x === true || performance.now() < x)) return;
+    this.asked.set(id, true);
+    (this.want ??= new Set()).add(id);
+    if (this.want.size > 1) return;
+    queueMicrotask(async () => {
+      const ids = [...this.want];
+      this.want = null;
+      for (let i = 0; i < ids.length; i += 60) {
+        const part = ids.slice(i, i + 60),
+          r = await this.link.ask('things', { ids: part });
+        for (const k of part) {
+          const t = readItem(r?.things?.[k]);
+          if (t) {
+            shelf.set(k, t);
+            if (t.held) {
+              t.held.parts = t.parts;
+              t.held.id = k;
+            }
+          } else {
+            const n = (this.tries ??= new Map()).get(k) ?? 0;
+            this.tries.set(k, n + 1);
+            this.asked.set(k, performance.now() + 900 * 2 ** n);
+            if (n < 6)
+              setTimeout(
+                () => {
+                  for (const q of this.people.values()) this.clothe(q);
+                  this.dressMe();
+                },
+                1000 * 2 ** n
+              );
+          } /* on arrival the travel window may still be busy */
+        }
+      }
+      for (const q of this.people.values()) this.clothe(q);
+      this.dressMe();
+    });
   }
   placePortal(x, z, dx, dz, y) {
     this.portal?.tag.remove();
@@ -554,7 +682,12 @@ export class Cast {
     }
     for (const q of this.people.values()) q.move = moveOf(q, now);
     this.shapes = this.play.step(dt, me, now);
-    link.hands?.step(dt, [...this.people.values()]); // things in the hand, see hands.js
+    const own = link.own;
+    own.sit = link.hands && !link.hands.free ? 'car' : null;
+    own.bare = !!link.hands?.refused;
+    own.held = brought(own, own.own, dt);
+    link.hands?.step(dt, [...this.people.values()]);
+    for (const q of this.people.values()) q.held = [...brought(q, q.own ?? [], dt), ...((link.hands && q.held) || [])]; // things in the hand, see hands.js
     const mine = link.moves?.me;
     if (mine?.hit) this.stars('me', me, now - mine.hit, now);
     for (const q of this.people.values()) if (q.hit && !q.away) this.stars(q.id, q, now - q.hit, now);
@@ -584,6 +717,7 @@ export class Cast {
   }
   dispose() {
     removeEventListener('click', this.tap);
+    removeEventListener('pointerdown', this.down, true);
     clearTimeout(this.quiet);
     for (const [n, f] of this.hooks) this.link.off(n, f);
     this.unrace();

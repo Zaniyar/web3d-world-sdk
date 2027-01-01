@@ -136,6 +136,8 @@ A round button for time, season and style can float in the **bottom right corner
 
 ### Which extras do you need?
 
+**Did the creator send settings along with the link?** They come from https://web3d.world/customize.html. Then the choice is made: build in exactly those extras and no others, see "Settings the creator sent along". The questions in step 4 stay open.
+
 The extras stand at the end of this page, after step 7. Read only those that fit the world:
 
 | The world … | Read |
@@ -224,6 +226,7 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `connect.arrivals` | 1 to 12 spots inside the area where travellers arrive. `bearing`: where they look, 0 north, 90 east. The first is the default. |
 | `connect.places` | Up to 20 spots inside the area that give a stamp in the passport, `radius` 3 to 300 metres |
 | `connect.passages` | `true` lets visitors leave lights and lasting passages at your `connect.places`, leading to places in other worlds. They are drawn by the SDK on top of your world and stored on our server; your files stay as they are. Off unless you set it. Set it back to `false` and they are gone from your world. Ask the creator before you switch it on |
+| `connect.shops` | Optional. Some people wear clothes from a real shop. Leave it out and such clothes stay plain in your world: no lettering, no logo, no price. Only whoever taps the person (in VR: points at them) or opens the list of people nearby sees which shop a piece is from, and can buy it there. `false` keeps shops out completely. `true` also lets the lettering on the clothes be seen. Taps on your own buttons, drags, and taps during a game are never used, and your world still receives every event. Ask the creator which of the three they want |
 | `connect.can` | Optional: what visitors can do themselves, out of `walk`, `drive`, `ride`, `fly`. Without it: `["walk"]`. `drive` needs a shared vehicle with a driver's seat, `ride` a shared thing with a seat. |
 | `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
 | `connect.needs` | `["webgpu"]` only if the world does not run without it |
@@ -440,6 +443,15 @@ Then add `can` and `keys` to `connect` in `web3d.json` (step 5): what visitors c
 "connect": { "can": ["walk", "drive"], "keys": { "enter": "KeyF", "forward": "KeyW" } }
 ```
 
+### Settings the creator sent along
+
+On https://web3d.world/customize.html creators choose what their world gets, and copy the choice for you together with the link to this page. It is a list in plain words and often a piece of JSON.
+
+- Merge the JSON into `web3d.json`. Keep everything that already stands there, and add to `connect` instead of replacing it.
+- Where this page says "ask the creator first" about an extra, a setting that switches it on is the answer.
+- A setting never answers step 4. Name, link, age, the time shown and the terms are still questions for the creator, and so are rights to models and pictures.
+- If a setting does not fit, for example shared vehicles in a world without vehicles, leave it out and say so in your report. Never build a makeshift version just to tick it off.
+
 ### Jump, duck and slap
 
 One call, and visitors can jump (Space), duck (C, held) and give each other a harmless slapstick slap (Q). Everyone nearby sees it, also in other versions of the place. Load `moves.js` like the other two files, `import(SDK + 'moves.js')`, and call it once after `createPresence()`:
@@ -477,7 +489,9 @@ A thing of your own is a glTF model that describes itself in the `extras` of a n
 - `when` is a word that your world answers in `now()`, here `now: () => ({ night: isNight })`. Leave it out if the thing is always in the hand.
 - A description with a mistake or an unknown field is refused as a whole.
 
-If you draw the visitor's own figure yourself, call `presence.carry({ left, right })` with two nodes in its fists. Without Three.js, `overlay.js` draws only the umbrella, no models of your own. In a headset the visitor does not see the thing in their own hand yet.
+**Things people bring along.** Visitors may own hats, boots, lanterns or an umbrella and wear them in every world. The SDK draws them on everyone around, there is nothing to do. Some are made for a moment and come out by themselves when your world says it is there: answer `now()` with the words `rain`, `sun`, `cold` and `dark` where they are true, for example `now: () => ({ rain: raining, dark: isNight })`. Without `createHands()`, call `link.suits({ rain: true })` when it changes. Whoever brought an umbrella is not lent a second one.
+
+If you draw the visitor's own figure yourself, call `presence.carry({ left, right })` with two nodes in its fists, and use `link.own.outfit` in place of `link.pass.figure` when it is set: `dress()` from `figure.js` then includes what they wear. Without Three.js, `overlay.js` draws the umbrella and what people bring along, but no models of your own. In a headset the visitor does not see the thing in their own hand yet.
 
 ### Games without code: tag and treasure hunt
 
