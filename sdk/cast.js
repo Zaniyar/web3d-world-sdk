@@ -31,7 +31,7 @@ export const ICON = {
 }; // Lucide "car" and "wifi-off", ISC licence
 
 export class Cast {
-  constructor(link, { ground, visitors = 'all', models = {} }) {
+  constructor(link, { ground, visitors = 'all', models = {}, self = false }) {
     if (!VISITORS.includes(visitors)) throw new Error(`visitors must be one of ${VISITORS.join(', ')}`);
     Object.assign(this, {
       link,
@@ -45,7 +45,9 @@ export class Cast {
       asked: new Map(),
       rift: null,
       portal: null,
-      gate: null
+      gate: null,
+      double: self,
+      self: null
     });
     link.ground = ground;
     this.tags = document.createElement('div');
@@ -249,6 +251,11 @@ export class Cast {
         best = q;
     }
     if (best) this.link.port.postMessage({ type: 'person', id: best.id, x: x / innerWidth, y: y / innerHeight });
+  }
+  /** Seen through their own eyes the visitor has no head in the way. eye: { x, y, z } */
+  inside(q, eye) {
+    const { S } = this;
+    return q.self && Math.hypot(eye.x - q.x, eye.z - q.z) < 0.5 * S && Math.abs(eye.y - q.y - S) < 1.2 * S;
   }
   /** Where a vehicle from next door is on the screen, for tapping it. */
   mark(r, u, v) {
@@ -516,6 +523,102 @@ export class Cast {
       z = w.z + w.dz * d;
     this.rift = { ...at, x, z, y: this.ground(x, z, w.y), nx: -w.dx, nz: -w.dz, born: performance.now() };
   }
+  /** Everyone to draw: the others, and with opts.self the visitor, too. */
+  get all() {
+    return this.self ? [...this.people.values(), this.self] : [...this.people.values()];
+  }
+  /** The visitor in the eyes of the others: the same data as for them, but without delay, at the spot the world names. me.show === false: not now. */
+  mirror(dt, me, now) {
+    const { link, S } = this,
+      { pass, own } = link;
+    if (!this.double || !pass) {
+      this.self = null;
+      return;
+    }
+    const id = link.room?.you ?? 0,
+      w = link.at,
+      y = Number.isFinite(me.y) ? me.y : this.ground(me.x, me.z, 0),
+      dx = me.dx ?? w?.dx ?? 0,
+      dz = me.dz ?? w?.dz ?? 1,
+      l = Math.hypot(dx, dz) || 1;
+    const q =
+        this.self?.id === id
+          ? this.self
+          : (this.self = {
+              id,
+              self: true,
+              x: me.x,
+              y,
+              z: me.z,
+              phase: 0,
+              walk: 0,
+              pace: 0,
+              wave: 0,
+              show: 1,
+              tells: false,
+              foreign: false,
+              lost: false
+            }),
+      body = pass.wears?.body ?? null,
+      far = Math.hypot(me.x - q.x, me.z - q.z) / S,
+      back = (me.x - q.x) * dx + (me.z - q.z) * dz < 0,
+      sat = !!q.sit;
+    Object.assign(q, {
+      name: pass.name,
+      hue: own.hue,
+      figure: own.figure,
+      on: own.on,
+      outfit: own.outfit,
+      hat: own.hat,
+      fits: own.fits,
+      body: q.body?.id === body?.id ? q.body : body,
+      out: me.show === false ? 1 : 0,
+      x: me.x,
+      y,
+      z: me.z,
+      dx: dx / l,
+      dz: dz / l,
+      sit: null,
+      move: { ...moveOf(link.moves?.me ?? {}, now), ...(Number.isFinite(me.up) && { up: me.up }) },
+      held: [...own.held, ...(link.hands?.mine ?? [])]
+    });
+    for (const t of link.movers()) {
+      const i = t.foreign ? -1 : t.by.indexOf(id),
+        v = i < 0 ? null : t.where(now);
+      if (v && id) {
+        this.seat(q, t, i, v);
+        q.pace = q.walk = 0;
+        q.phase += dt * Math.min(9, v.speed * 1.6);
+        return;
+      }
+    }
+    if (dt > 0) this.stride(q, sat || far > 5 ? 0 : far, back, dt);
+  }
+  /** Puts someone on a seat of a vehicle that is at w. */
+  seat(q, t, i, w) {
+    const { S } = this,
+      [a, b, c] = seatAt(t.what, i);
+    q.sit = ['bike', 'horse', 'seat'].includes(t.what.type) ? t.what.type : 'car';
+    q.x = w.x + (w.dx * c + w.dz * a) * S;
+    q.z = w.z + (w.dz * c - w.dx * a) * S;
+    q.y = w.y + (b - 0.06) * S;
+    q.dx = w.dx;
+    q.dz = w.dz;
+  }
+  /** How fast the legs go for so many metres in this frame. */
+  stride(q, far, back, dt) {
+    q.pace = mix(q.pace, dt > 0 ? far / dt : 0, 1 - Math.exp(-dt * 6));
+    q.walk =
+      q.mode === 'walk' || q.mode === 'stand' || !q.mode
+        ? q.pace < 0.12
+          ? 0
+          : q.pace < 2.4
+            ? Math.min(1, q.pace / 1.1)
+            : 1 + Math.min(1, (q.pace - 2.4) / 3)
+        : 0;
+    q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / (0.9 + 0.5 * Math.min(4, q.pace))) * dt;
+  }
+
   /** Whoever walks through an open passage leaves for the other world. Someone who just came out has to step away first. */
   cross(me, jump = false) {
     let gone = false;
@@ -619,13 +722,7 @@ export class Cast {
       q.sit = null;
       this.sign(q, 'car', !!t?.foreign && !r);
       if (w) {
-        const [a, b, c] = seatAt(t.what, i);
-        q.sit = ['bike', 'horse', 'seat'].includes(t.what.type) ? t.what.type : 'car';
-        q.x = w.x + (w.dx * c + w.dz * a) * S;
-        q.z = w.z + (w.dz * c - w.dx * a) * S;
-        q.y = w.y + (b - 0.06) * S;
-        q.dx = w.dx;
-        q.dz = w.dz;
+        this.seat(q, t, i, w);
         q.bearing = q.turn;
         q.pace = 0;
         q.phase += dt * Math.min(9, w.speed * 1.6);
@@ -643,18 +740,7 @@ export class Cast {
       q.y += (q.ty - q.y) * k;
       q.bearing = turn(q.bearing, q.turn, k);
       [q.dx, q.dz] = dirOf(link.frame, q.bearing, q.x, q.z);
-      const v = dt > 0 ? Math.hypot(q.x - ox, q.z - oz) / S / dt : 0;
-      q.pace = mix(q.pace, v, 1 - Math.exp(-dt * 6));
-      q.walk =
-        q.mode === 'walk' || q.mode === 'stand' || !q.mode
-          ? q.pace < 0.12
-            ? 0
-            : q.pace < 2.4
-              ? Math.min(1, q.pace / 1.1)
-              : 1 + Math.min(1, (q.pace - 2.4) / 3)
-          : 0;
-      const back = (q.x - ox) * q.dx + (q.z - oz) * q.dz < 0;
-      q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / (0.9 + 0.5 * Math.min(4, q.pace))) * dt;
+      this.stride(q, Math.hypot(q.x - ox, q.z - oz) / S, (q.x - ox) * q.dx + (q.z - oz) * q.dz < 0, dt);
     }
     const was = this.last,
       jump = !!was && Math.hypot(me.x - was[0], me.z - was[1]) > 5 * this.S,
@@ -688,6 +774,7 @@ export class Cast {
     own.held = brought(own, own.own, dt);
     link.hands?.step(dt, [...this.people.values()]);
     for (const q of this.people.values()) q.held = [...brought(q, q.own ?? [], dt), ...((link.hands && q.held) || [])]; // things in the hand, see hands.js
+    this.mirror(dt, me, now);
     const mine = link.moves?.me;
     if (mine?.hit) this.stars('me', me, now - mine.hit, now);
     for (const q of this.people.values()) if (q.hit && !q.away) this.stars(q.id, q, now - q.hit, now);

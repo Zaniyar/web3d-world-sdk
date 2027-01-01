@@ -620,11 +620,11 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       'must be true or false.',
       'true if rifts and passages may appear at your places. Without it they never do.'
     );
-  if (k.shops !== undefined && typeof k.shops !== 'boolean')
+  if (k.shops !== undefined && typeof k.shops !== 'boolean' && k.shops !== 'plain')
     bad(
       'connect.shops',
-      'must be true or false.',
-      'false: no shops at all in your world. true: lettering on clothes may be seen too. Leave it out and clothes stay plain, and only whoever taps a person sees where a piece is from.'
+      'must be true, "plain" or false.',
+      'Leave it out (or true) and clothes look as they are, with their logo. "plain": without lettering, and whoever taps a person still sees where a piece is from. false: no shops at all in your world.'
     );
   // If a world says people can drive, the automatic test sits down at the wheel. It needs the keys for that.
   const can = [...new Set(list(opt(k.can, ['walk']), 'connect.can', 1, CAN.length))];
@@ -768,7 +768,7 @@ export function readManifest(j, url, { now = Date.now(), linkOnly = false } = {}
       vr: k.vr === true,
       ...((k.voice === false || k.voice === 'own') && { voice: k.voice }),
       ...(k.passages === true && { passages: true }),
-      ...(typeof k.shops === 'boolean' && { shops: k.shops }),
+      ...(k.shops !== undefined && { shops: k.shops }),
       can,
       ...(can.includes('drive') && { keys }),
       frame: wide?.frame ?? frameOf(map),

@@ -562,7 +562,7 @@ export class Rack {
     if (!q.body || !this.show.has(q)) return null;
     const id = q.body.id;
     let x = this.all.get(id);
-    if (x?.state === 'failed' && performance.now() - x.since > 20000) x = null;
+    if (x?.state === 'failed' && performance.now() - x.since > x.rest) x = null;
     if (x) return x.state === 'here' ? x : null;
     this.all.set(id, (x = { state: 'wait', at: performance.now(), since: performance.now() }));
     this.link
@@ -578,8 +578,13 @@ export class Rack {
         x.state = 'here';
       })
       .catch((e) => {
-        x.state = 'failed';
-        console.warn('[web3d]', e.message);
+        const early = e.message === 'not_there';
+        /* the world is still arriving: ask again soon */ Object.assign(x, {
+          state: 'failed',
+          since: performance.now(),
+          rest: early ? 700 : 20000
+        });
+        if (!early) console.warn('[web3d]', e.message);
       });
     return null;
   }

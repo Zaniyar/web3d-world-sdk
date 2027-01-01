@@ -99,7 +99,7 @@ export class Passports {
       pid = randomId(),
       hue = (crypto.randomInt(300) + 60) % 360;
     this.run(
-      'INSERT INTO pass VALUES(?,?,?,?,100)',
+      'INSERT INTO pass(id, token, name, hue, energy) VALUES(?,?,?,?,100)',
       pid,
       hash(token),
       cleanName(name) || `${GUEST.en} ${pid.replace(/\W|_/g, '').slice(0, 4)}`,

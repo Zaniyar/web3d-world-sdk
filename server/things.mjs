@@ -233,6 +233,16 @@ export class Things {
     x.holds.set(seat, { pid: s.pid, until: this.now() + THINGS.hold * 1000 });
     return { ok: true, world, id, seat };
   }
+  /** Invited by somebody who sits in something: the free seat beside them stays reserved for this guest. The driver's seat is never given away like this. */
+  welcome(s, host) {
+    const x = this.seatOf(host)?.x;
+    if (!x || x.id.startsWith('@') || x.world !== s.world || x.by.some((o) => o && this.apart(s, o))) return null;
+    const seat = x.by.findIndex((o, i) => !o && x.what.seats[i].drives !== true && !this.held(x, i));
+    if (seat < 0) return null;
+    this.unbook(s);
+    x.holds.set(seat, { pid: s.pid, until: this.now() + THINGS.hold * 1000 });
+    return { id: x.id, seat };
+  }
   unbook(s) {
     for (const m of this.all.values())
       for (const x of m.values()) for (const [i, h] of x.holds) if (h.pid === s.pid) x.holds.delete(i);

@@ -101,8 +101,9 @@ connect().then((link) => {
     scene,
     camera: () => camera,
     ground: () => 0,
-    basic: ({ color }) => new THREE.MeshBasicMaterial({ color, fog: false })
-  });
+    basic: ({ color }) => new THREE.MeshBasicMaterial({ color, fog: false }),
+    self: true
+  }); // self: you are drawn, too, exactly as the others see you
   presence.placePortal(me.x + 7, me.z - 9, 0, -1, 0);
   // VR: walking, hands, names and the menu come with the SDK. The world says where the person is and takes the new place.
   vr = createVR(link, {
@@ -236,7 +237,7 @@ connect().then((link) => {
       }
     }
     link.pose(me.x, me.y, me.z, Math.sin(me.a), Math.cos(me.a));
-    presence.update(dt, me);
+    presence.update(dt, { ...me, dx: Math.sin(me.a), dz: Math.cos(me.a) });
   };
   window.web3d = {
     link,
@@ -321,7 +322,7 @@ renderer.setAnimationLoop((now) => {
     camera.updateProjectionMatrix();
   }
   const up = (moves?.up ?? 0) - (moves?.low ?? 0),
-    back = taxi?.seat != null ? 9 : 5; // you are the camera here, so it jumps and ducks, too
+    back = taxi?.seat != null ? 9 : 5; // the camera stays behind you, also when you jump and duck
   if (!vr?.on && !racing) camera.position.set(me.x - Math.sin(me.a) * back, 3.2 + up, me.z - Math.cos(me.a) * back);
   if (!vr?.on && !racing) {
     camera.lookAt(me.x, 1.6 + up, me.z);

@@ -145,7 +145,7 @@ The extras stand at the end of this page, after step 7. Read only those that fit
 | does not use Three.js | "Without Three.js". You need it for this step. |
 | has a car, boat, lift, door or anything else people use together | "Vehicles, doors and other things people share" |
 | has its own multiplayer, scores, money or a loading screen | "State, money and connection" |
-| has its own characters or clothes | "Your own figures for the others", "Avatars that people bring along" |
+| has its own characters or clothes, or shows the visitor from behind | "Your own figures for the others", "The visitor themselves", "Avatars that people bring along" |
 | should be livelier: jumping, games, a race | "Jump, duck and slap", "Games without code", "A race" |
 | has rain, lanterns, bags or other things to hold | "Things in the hand" |
 | should feel good with a phone as the controller | "The phone as a controller". It also works without. |
@@ -169,7 +169,7 @@ Ask these questions, all at once, and wait for the answers. If you work without 
 3. Does it show today or another time? If another time: is it documented, reconstructed or imagined?
 4. Have you read the terms on https://web3d.world/creators#terms, and do you agree?
 
-Write the consent only after a clear yes to question 4.
+Write the consent only after a clear yes to question 4. Never put an email address, phone number or other private contact into `web3d.json`, because everybody can read that file. If creators want to be reachable, they enter their email themselves in the form on https://web3d.world/creators.
 
 ## 5. Add web3d.json
 
@@ -227,7 +227,7 @@ Put this file next to the page. For `https://example.com/lisbon/` that is `https
 | `connect.arrivals` | 1 to 12 spots inside the area where travellers arrive. `bearing`: where they look, 0 north, 90 east. The first is the default. |
 | `connect.places` | Up to 20 spots inside the area that give a stamp in the passport, `radius` 3 to 300 metres |
 | `connect.passages` | `true` lets visitors leave lights and lasting passages at your `connect.places`, leading to places in other worlds. They are drawn by the SDK on top of your world and stored on our server; your files stay as they are. Off unless you set it. Set it back to `false` and they are gone from your world. Ask the creator before you switch it on |
-| `connect.shops` | Optional. Buying is not switched on yet, so nobody can buy anything in your world today; this settles it for later. Some people will wear clothes from a real shop. Leave it out and such clothes stay plain in your world: no lettering, no logo, no price. Only whoever taps the person (in VR: points at them) or opens the list of people nearby sees which shop a piece is from, and can buy it there. `false` keeps shops out completely. `true` also lets the lettering on the clothes be seen. Taps on your own buttons, drags, and taps during a game are never used, and your world still receives every event. Ask the creator which of the three they want |
+| `connect.shops` | Optional. Buying is not switched on yet, so nobody can buy anything in your world today; this settles it for later. Some people will wear clothes from a real shop. Leave it out and such clothes look as they are, with their logo. No price is shown: only whoever taps the person (in VR: points at them) or opens the list of people nearby sees which shop a piece is from, and can buy it there. `"plain"` keeps that but draws the clothes without lettering or logo. `false` keeps shops out completely, lettering included. `true` is the same as leaving it out. Taps on your own buttons, drags, and taps during a game are never used, and your world still receives every event. Ask the creator which of the three they want |
 | `connect.can` | Optional: what visitors can do themselves, out of `walk`, `drive`, `ride`, `fly`. Without it: `["walk"]`. `drive` needs a shared vehicle with a driver's seat, `ride` a shared thing with a seat. |
 | `connect.keys` | Only with `drive`: the keys to get in and out (`enter`) and to drive forward (`forward`), as in `KeyboardEvent.code`. Without it: `KeyF` and `KeyW`. |
 | `connect.needs` | `["webgpu"]` only if the world does not run without it |
@@ -316,6 +316,17 @@ npm start -- http://localhost:5173/        # the address where your page runs
 
 **Change the SDK address back** to `https://web3d.world/sdk/v1/` before you publish, and remove what you allowed for `localhost`. If you cannot run this, go on with the check. The local page does not replace it.
 
+### Mistakes worth looking for
+
+We made these ourselves when we connected a large city. The check does not find most of them, so go through the list once, with two browser windows side by side:
+
+- **You look different to yourself than to the others.** The world kept drawing its own default character for the visitor, while the others saw the figure from the passport. Use `self: true`, see "The visitor themselves". Once the world is listed, change your figure in the passport while you are in it: you and the others must see the new one at once.
+- **A passenger cannot get out.** The world refused to let people out while the vehicle was moving, and it went by the last known speed. When the driver had left or lost the line, that speed never became zero. Passengers must be able to get out at any time. If the driver has to stop first, let the key brake the vehicle and then get out, and never answer the key with a refusal alone.
+- **The vehicle stands still in one window and drives on in the other.** Draw it from `where()` and go by `taxi.seat` in every frame, not by what your own code remembers. Close the driver's window during a ride and see what the passenger can still do.
+- **Loading never ends on some devices.** A shader, a texture or a worker that never reports back holds up everything that waits for it. We saw this on an iPhone with WebGPU. Give every wait a limit, for example with `Promise.race`, and carry on without the missing part. If the world cannot run at all, call `link.fail('reason')`: the visitor then gets an explanation and a way out.
+- **Too heavy for a normal laptop or phone.** Measure on a computer without a strong graphics card. Start with the light settings when you are not sure, and step down by yourself when the frame rate stays low.
+- **One passport, one window.** On web3d.world a passport can be open in only one window at a time, and a second window cuts off the first. Once the world is listed, try it there with two browser profiles. On the travel page above every window is a different person anyway.
+
 ### Our check
 
 Try the world on its own address first: it must behave exactly as before. Then publish it the way this project is usually published (ask the creator first) and run our check. If you cannot publish it yourself, tell the creator exactly which files to upload and wait. The check opens the world in a real browser without a graphics card and publishes nothing:
@@ -385,9 +396,25 @@ createPresence(link, { /* ... */
 - You may return only the `Object3D`, or `null` to keep our figure for this person. Without `update` we draw our own figure while someone sits in a vehicle, and also if your code throws an error.
 - Up to 50 people can be in a room. Share geometry and materials between figures and keep them light.
 
+### The visitor themselves
+
+If people see their own figure in your world, for example from behind, it has to look like the one the others see. Let the SDK draw it, in both `createPresence()` and `createOverlay()`:
+
+```js
+const presence = createPresence(link, { /* ... */ self: true });
+// every frame, and hide your own figure while the link is there:
+presence.update(dt, { x, y, z, dx, dz, show: !firstPerson });  // y: the ground under the feet, dx and dz: where the figure looks
+```
+
+- It wears the figure, the avatar and the things from the passport, walks, sits in your shared vehicles and does the moves of `createMoves()`. An uploaded avatar appears once it is approved, as it does for the others.
+- It is hidden when the camera is inside its head. `show: false` hides it at other times. In a world that is only seen through the visitor's own eyes, leave `self` out.
+- If your `y` already goes up and down with a jump of your own, pass `up: 0`.
+- With `person` your function is asked for the visitor too, with `self: true`. So they get the same character as they have for the others.
+- On the world's own address there is no link and no passport. Keep your own figure for that.
+
 ### Avatars that people bring along
 
-Travellers can also wear an avatar of their own, made from a VRM file. `createPresence()` and `createOverlay()` show it without any code from you, for the nearest 12 people within 45 metres. Everyone else, and anyone whose avatar has not loaded yet, appears as the figure from their passport. All moves work with every avatar. If you pass `person`, your own characters are shown instead. With `avatars: false` you get only the figures from the passport.
+Travellers can also wear an avatar of their own, made from a VRM file. `createPresence()` and `createOverlay()` show it without any code from you, for the nearest 12 people within 45 metres. Everyone else, and anyone whose avatar has not loaded yet, appears as the figure from their passport. All moves work with every avatar. If you pass `person`, your own characters are shown instead, and for everyone you return `null` for, the avatar. With `avatars: false` you get only the figures from the passport.
 
 **Offer your own figures.** Your world can give its visitors figures to wear:
 
@@ -548,7 +575,7 @@ A thing of your own is a glTF model that describes itself in the `extras` of a n
 
 **Things people bring along.** Visitors may own hats, boots, lanterns or an umbrella and wear them in every world. The SDK draws them on everyone around, there is nothing to do. Some are made for a moment and come out by themselves when your world says it is there: answer `now()` with the words `rain`, `sun`, `cold` and `dark` where they are true, for example `now: () => ({ rain: raining, dark: isNight })`. Without `createHands()`, call `link.suits({ rain: true })` when it changes. Whoever brought an umbrella is not lent a second one.
 
-If you draw the visitor's own figure yourself, call `presence.carry({ left, right })` with two nodes in its fists, and use `link.own.outfit` in place of `link.pass.figure` when it is set: `dress()` from `figure.js` then includes what they wear. Without Three.js, `overlay.js` draws the umbrella and what people bring along, but no models of your own. In a headset the visitor does not see the thing in their own hand yet.
+With `self: true` the visitor's own figure holds the things, too. If you draw it yourself, call `presence.carry({ left, right })` with two nodes in its fists, and use `link.own.outfit` in place of `link.pass.figure` when it is set: `dress()` from `figure.js` then includes what they wear. Without Three.js, `overlay.js` draws the umbrella and what people bring along, but no models of your own. In a headset the visitor does not see the thing in their own hand yet.
 
 ### Games without code: tag and treasure hunt
 

@@ -7,6 +7,7 @@ import { covers, isWide, SPAN } from '../sdk/area.js';
 import { distance, heading } from '../sdk/geo.js';
 import { MODES } from '../sdk/wire.js';
 import { Best } from './best.mjs';
+import { Friends } from './friends.mjs';
 import { Kept } from './kept.mjs';
 import { createPads } from './pad.mjs';
 import { Passages } from './passages.mjs';
@@ -33,6 +34,10 @@ const HALL = '@hall',
 // A world larger than a metropolitan region, such as a whole country. Who stands in a city there shares the room with the worlds of that city. EDGE: degrees somebody may step out of it before they change rooms again.
 const EDGE = 0.02,
   CHANGE = 3000;
+// Guests of an invitation may take a few places more than a room normally has, otherwise a full room would tear friends apart.
+const SPARE = 5;
+// A phone often cuts the connection while somebody sends the link in another app. Until they are back, guests come to where they were standing.
+const AWAY = 10 * 60000;
 const num = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi;
 /** Worlds whose areas overlap share their rooms: people standing in two different New Yorks meet each other. */
 export function regions(worlds) {
@@ -104,6 +109,7 @@ export function createLive({
   dressed = () => null,
   outside = () => null,
   reported = () => {},
+  inviting = () => false,
   edition = ''
 }) {
   let region = regions(worlds),
@@ -136,6 +142,7 @@ export function createLive({
     db.prepare('INSERT OR REPLACE INTO epoch VALUES(?,?,?)').run(world, fresh.since, fresh.seed);
     return fresh; // nobody there: it starts anew, as rooms do
   };
+  const friends = (passports.friends = new Friends(db, now));
   const passages = (passports.passages = new Passages({
     db,
     now,
@@ -228,6 +235,16 @@ export function createLive({
       /* a closed tab says goodbye with 1001, a lost connection does not */ all.delete(c);
       if (byPass.get(c.pid) === c) {
         byPass.delete(c.pid);
+        if (c.room && c.pos && !c.hall && inviting(c.pid))
+          lastSeen.set(c.pid, {
+            visit: c.visit.id,
+            world: c.visit.world,
+            name: c.room.seats.get(c.pid)?.name ?? '',
+            pos: c.pos,
+            trail: c.trail,
+            room: c.room,
+            until: now() + AWAY
+          });
         c.room?.away(c.pid, code === 1000 || code === 1001);
       } else if (c.guest) c.room?.leave(c.guest);
     });
@@ -271,7 +288,9 @@ export function createLive({
       c.pid = pid;
       byPass.set(pid, c);
       send(c, { t: 'ok' });
+      c.ties = null;
       refresh(pid);
+      tellFriends(c);
       tellNow(c, groups());
       return;
     }
@@ -286,6 +305,12 @@ export function createLive({
       else if (c.hall) quit(c);
       return;
     }
+    if (m.t === 'watch') {
+      c.watch = m.on === true;
+      c.folk = null;
+      if (c.watch) tellFolk(c);
+      return;
+    } // the list of people is open
     if (!c.pid || !c.room) {
       if (m.n) send(c, { t: 'answer', n: m.n, ok: false, error: 'not_there' });
       return;
@@ -338,6 +363,8 @@ export function createLive({
       if (!o) return send(c, { t: 'answer', n: m.n, ok: false, error: 'gone' });
       db.prepare('INSERT OR REPLACE INTO block VALUES(?,?,?)').run(c.pid, o.pid, o.name);
       blocks.add(c.pid + '|' + o.pid);
+      friends.end(c.pid, o.pid);
+      tied(c.pid, o.pid);
       if (m.report) {
         const day = db.prepare('SELECT COUNT(*) AS n FROM report WHERE pass=? AND at>?').get(c.pid, now() - 864e5).n;
         if (day < 20)
@@ -508,6 +535,18 @@ export function createLive({
     });
   };
   function seat(c, world, p = null) {
+    const g = guests.get(c.pid),
+      h = g && g.until > now() ? hostOf(g.host, c.pid) : null;
+    guests.delete(c.pid);
+    if (
+      h &&
+      h.world === world &&
+      rooms.get(h.room.id) === h.room &&
+      (h.room.seats.has(c.pid) || h.room.size < people + SPARE)
+    ) {
+      for (const x of rooms.values()) if (x !== h.room) x.leave(c.pid);
+      return h.room;
+    }
     const wide = isWide(worlds.get(world)?.bounds),
       back = wide && [...rooms.values()].find((x) => x.seats.get(c.pid)?.world === world && x !== c.room),
       area = back ? back.area : areaOf(world, p, c.room?.area);
@@ -523,6 +562,11 @@ export function createLive({
   }
   /** After every journey and every change of name: name and world always come from the passport, never from the browser. */
   function refresh(pid) {
+    for (const f of friends.of(pid).friends) {
+      const o = byPass.get(f.other);
+      if (o) o.ties = null;
+    } // the name or colour may be new
+    if (lastSeen.has(pid) && passports.visitOf(pid)?.id !== lastSeen.get(pid).visit) lastSeen.delete(pid); // travelled on or went home
     passages.check();
     const c = byPass.get(pid);
     if (!c) {
@@ -568,6 +612,7 @@ export function createLive({
     join(c, pid, v.world);
   }
   function kick(pid) {
+    lastSeen.delete(pid);
     passages.check();
     for (const r of rooms.values()) r.leave(pid);
     const c = byPass.get(pid);
@@ -705,6 +750,167 @@ export function createLive({
       bearing: far(spot) < 0.5 ? p.bearing : heading(spot.lat, spot.lon, p.lat, p.lon)
     });
   }
+  // ---- Friends, and finding people. What somebody allows is asked for every time, see FIND in friends.mjs.
+  /** May this person see where the other one is, and go there? Being in the same room is checked separately. */
+  const mayFind = (pid, other) => {
+    if (pid === other || blocked(pid, other)) return false;
+    const f = friends.find(other);
+    return f === 'all' || (f === 'friends' && friends.are(pid, other));
+  };
+  /** Somebody in the same room, by the number everybody sees. */
+  const someone = (pid, id) => {
+    const c = byPass.get(pid),
+      o = c?.room && [...c.room.seats.values()].find((s) => s.id === id && s.pid !== pid && s.here);
+    return o && !o.pid.startsWith('guest:') && !blocked(pid, o.pid) ? o.pid : null;
+  };
+  /** Friends and requests have changed for these people. */
+  function tied(...pids) {
+    for (const p of pids) {
+      const c = byPass.get(p);
+      if (c) {
+        c.ties = null;
+        tellFriends(c);
+        if (c.watch) tellFolk(c);
+      }
+    }
+  }
+  /** Your friends: who is here, and in which world. The place is rounded to about a kilometre, enough for the globe. Whoever does not want to be found looks as if they were not there. */
+  function tellFriends(c) {
+    if (!c.pid) return;
+    const { friends: list, asks, sent } = (c.ties ??= friends.of(c.pid)),
+      flat = ({ ref, name, hue }) => ({ ref, name, hue });
+    const m = JSON.stringify({
+      t: 'friends',
+      find: friends.find(c.pid),
+      sent: sent.map(flat),
+      asks: asks.filter((f) => !blocked(c.pid, f.other)).map(flat),
+      list: list.map((f) => {
+        const here = byPass.get(f.other),
+          o = here && mayFind(c.pid, f.other) ? here : null,
+          p = o?.visit && !o.hall ? o.pos : null;
+        return {
+          ...flat(f),
+          on: !!o,
+          world: p ? o.visit.world : null,
+          at: p ? [+p.lat.toFixed(2), +p.lon.toFixed(2)] : null
+        };
+      })
+    });
+    if (m !== c.toldFriends) send(c, (c.toldFriends = m));
+  }
+  /** Everybody in the room, however far away, for the list of people and its map. Only while that list is open. come: whether this person may go to them. */
+  function tellFolk(c) {
+    const me = c.pid && c.room?.seats.get(c.pid);
+    if (!me) return;
+    const list = [];
+    c.ties ??= friends.of(c.pid);
+    const refs = new Map(
+      ['friends', 'sent', 'asks'].flatMap((k) =>
+        c.ties[k].map((f) => [f.other, [f.ref, { friends: 'friend', sent: 'asked', asks: 'asks' }[k]]])
+      )
+    );
+    for (const s of c.room.seats.values()) {
+      if (s === me || !s.here || !s.pos || s.lostAt || blocked(c.pid, s.pid)) continue;
+      const come = !c.hall && mayFind(c.pid, s.pid);
+      if (!come && !me.seen?.has(s.id)) continue;
+      const [ref, tie] = refs.get(s.pid) ?? [null, null];
+      list.push({
+        id: s.id,
+        name: s.name,
+        hue: s.hue,
+        world: s.world,
+        come,
+        pass: !s.pid.startsWith('guest:'),
+        ref,
+        tie,
+        ...(come && { lat: +s.pos.lat.toFixed(6), lon: +s.pos.lon.toFixed(6) })
+      });
+    }
+    const m = JSON.stringify({ t: 'folk', list });
+    if (m !== c.folk) send(c, (c.folk = m));
+  }
+  /** Teleport. In the world somebody already stands in, only the figure moves, in an instant. Everywhere else it is a journey: the answer then names the world. */
+  function go(guest, host) {
+    const h = hostOf(host, guest);
+    if (!h || h.away || !mayFind(guest, host)) return { error: 'hidden' };
+    const c = byPass.get(guest),
+      s = c?.visit && !c.hall ? c.room?.seats.get(guest) : null,
+      near = friends.are(guest, host);
+    if (!s?.pos || c.visit.world !== h.world || (h.room !== c.room && h.room.area === c.room.area))
+      return { world: h.world, name: h.name };
+    if (c.room.busy(guest)) return { error: 'busy' };
+    const at = follow(guest, host, h.world, h.room !== c.room, near ? 1.5 : 4);
+    if (!at) return { error: 'hidden' };
+    c.spot = null;
+    c.movedAt = -1e9;
+    c.room.lift(guest);
+    return { at, name: h.name, ride: greet(guest, host, near) };
+  }
+  // ---- Invitations. The code knows only who invites; where that person is gets looked up here, when a guest sets out and again when they arrive.
+  const lastSeen = new Map(); // only for people with an open invitation
+  const guests = new Map(); // guest -> { host, until }: into the same room as the person who invited them
+  /** The person who invites, if they are standing in a world right now and the two have not blocked each other. */
+  function hostOf(pid, guest) {
+    const c = byPass.get(pid),
+      s = pid !== guest && c?.visit && !c.hall ? c.room?.seats.get(pid) : null;
+    if (pid === guest || blocked(pid, guest)) return null;
+    if (s?.here && s.pos && worlds.has(s.world))
+      return { c, s, room: c.room, world: s.world, name: s.name, pos: s.pos, trail: c.trail };
+    const l = lastSeen.get(pid);
+    return l && l.until > now() && worlds.has(l.world) ? { ...l, away: true } : null;
+  }
+  const whereIs = (pid, guest) => {
+    const h = hostOf(pid, guest);
+    return h && { world: h.world, name: h.name };
+  };
+  /** A point right beside them: where they have just walked, so never inside a wall, and where nobody else is standing. Otherwise one step to their side. */
+  function follow(guest, pid, world, arriving = false, near = 1.5) {
+    const h = hostOf(pid, guest);
+    if (!h || h.world !== world) return null;
+    const w = worlds.get(world),
+      p = h.pos,
+      far = (q) => distance(p.lat, p.lon, q.lat, q.lon);
+    const free = (q) =>
+      covers(w, q.lat, q.lon) &&
+      ![...h.room.seats.values()].some(
+        (o) => o.pid !== guest && o.here && o.pos && distance(o.pos.lat, o.pos.lon, q.lat, q.lon) < 1
+      );
+    const step = (turn, m) => {
+      const a = ((p.bearing + turn) * Math.PI) / 180;
+      return {
+        lat: p.lat + Math.cos(a) * m * METRE,
+        lon: p.lon + (Math.sin(a) * m * METRE) / Math.cos((p.lat * Math.PI) / 180)
+      };
+    };
+    const spot =
+      h.trail.findLast((q) => far(q) >= near && far(q) <= near + 10.5 && free(q)) ??
+      [
+        step(90, near),
+        step(270, near),
+        step(0, near + 0.3),
+        step(180, near + 0.3),
+        step(45, near + 1),
+        step(315, near + 1)
+      ].find(free) ??
+      p;
+    if (arriving) guests.set(guest, { host: pid, until: now() + 60000 });
+    return landing(guest, world, {
+      id: 'near',
+      name: '',
+      lat: spot.lat,
+      lon: spot.lon,
+      bearing: far(spot) < 0.5 ? p.bearing : heading(spot.lat, spot.lon, p.lat, p.lon),
+      ...(h.away && { away: true })
+    });
+  }
+  /** The guest is in the room now: tells the person who invited them, and keeps a seat if they are sitting in something. */
+  function greet(guest, pid, seat = true) {
+    const h = hostOf(pid, guest),
+      s = h?.room.seats.get(guest);
+    if (!s || h.away || s.world !== h.world) return null;
+    send(h.c, { t: 'guest', name: s.name });
+    return seat ? h.room.rides.welcome(s, h.s) : null;
+  }
   /** Remembers where somebody is about to arrive, so that in a wide world they come straight into the right room. */
   const landing = (pid, world, at) => {
     const c = byPass.get(pid);
@@ -715,6 +921,7 @@ export function createLive({
       try {
         kept.tidy(ended());
         best.tidy();
+        friends.tidy();
       } catch (e) {
         if (db.isOpen !== false) console.error('kept', e);
       }
@@ -733,11 +940,17 @@ export function createLive({
       }
   }, TICK);
   const slow = setInterval(() => {
+    for (const [pid, l] of lastSeen) if (l.until <= now()) lastSeen.delete(pid);
+    for (const [pid, g] of guests) if (g.until <= now()) guests.delete(pid);
     const g = globe(),
       small = { t: 'globe', dots: [], count: g.count, online: g.online };
     for (const c of all) send(c, c.room && !c.hall ? small : g);
     const here = groups();
-    for (const c of all) tellNow(c, here);
+    for (const c of all) {
+      tellNow(c, here);
+      tellFriends(c);
+      if (c.watch) tellFolk(c);
+    }
     keep();
     for (const r of rooms.values())
       if (r.area === HALL) {
@@ -793,12 +1006,28 @@ export function createLive({
     const c = byPass.get(pid);
     return c?.pos && c.visit ? c.visit.world : null;
   };
+  /** Someone's avatar was approved, hidden or removed: their own open page asks for the passport again. */
+  const told = (pids) => {
+    for (const pid of pids) {
+      const c = byPass.get(pid);
+      if (c) send(c, { t: 'mine' });
+    }
+  };
   return {
     refresh,
+    told,
     kick,
     standing,
     here,
     beside,
+    whereIs,
+    follow,
+    greet,
+    go,
+    someone,
+    mayFind,
+    tied,
+    friends,
     through,
     passages,
     remap,

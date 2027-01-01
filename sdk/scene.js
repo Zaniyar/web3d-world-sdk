@@ -17,22 +17,23 @@ import { BODY, FAR, joints, model, ring } from './models.js';
  * @param opts.basic     (params) => an unlit material that fits the world's render pipeline
  * @param opts.visitors  'all' (default), 'people', 'own' or 'none': how much of the neighbouring versions of this place may appear here
  * @param opts.models    { car: (thing) => Object3D } your own look for vehicles from other versions, front towards +z, in metres
- * @param opts.person    ({ id, name, hue, foreign, figure }) => Object3D, or { object, update(state, dt), dispose() }: your own figure for a traveller.
+ * @param opts.person    ({ id, name, hue, foreign, figure, self }) => Object3D, or { object, update(state, dt), dispose() }: your own figure for a traveller.
  *                       In metres, feet at the origin, front towards +z. state: { walk, phase, pace, sit, wave, lost, slap, hit }. walk: 0 stands, 1 walks, 2 runs.
  *                       slap: 0 to 1 while they swing the right arm. Jumping and swaying are done for you.
  *                       lost: their connection is gone, their name shows a sign for it; draw them fainter if you can.
  *                       sit: null or 'car', 'bike', 'horse', 'seat'. Without update() we draw our figure while someone sits. Return null for ours.
  *                       held: what they have in their hands, [{ id, side, up, open }], see hands.js. Return hands: { left, right } as well, two nodes that sit in the fists
  *                       with the thumb side towards +y, and we put it there. Without them it hovers beside the figure or stays away, as the thing itself says.
- *                       figure: what they chose in their passport, as words and colours, see describeFigure() in figure.js, or null. Called again when they change it.
+ *                       figure: what they chose in their passport, as words and colours, see describeFigure() in figure.js, or null. Called again when they change it, their name or what they wear.
  *                       Name, voice ring, place and direction stay with the SDK.
+ * @param opts.self      true: also draws the visitor, exactly as the others see them, at the spot and in the direction given to update(). Leave out your own figure then.
  * @param opts.avatars   false: people who brought an avatar of their own appear as our simple figure, for example because of your style
  */
 export function createPresence(
   link,
-  { THREE, scene, camera, ground, basic, visitors, models = {}, person = null, avatars = true }
+  { THREE, scene, camera, ground, basic, visitors, models = {}, person = null, self = false, avatars = true }
 ) {
-  const cast = new Cast(link, { ground, visitors, models }),
+  const cast = new Cast(link, { ground, visitors, models, self }),
     root = new THREE.Group();
   root.name = 'web3d';
   scene.add(root);
@@ -66,6 +67,7 @@ export function createPresence(
     for (const x of m) x.dispose();
   };
 
+  const asks = (q) => [q.name, q.figure, q.body?.id, ...Object.keys(q.on ?? {})].join('|'); // when this changes, the world is asked for its figure again
   function figure(q) {
     const m = paint(q.hue, undefined, undefined, true),
       g = new THREE.Group(),
@@ -80,10 +82,17 @@ export function createPresence(
     g.add(near, far);
     g.scale.setScalar(S);
     root.add(flat(g));
-    const f = { g, near, far, m: [m], own: null, asked: q.figure, code: null, hue: q.hue };
+    const f = { g, near, far, m: [m], own: null, asked: asks(q), code: null, hue: q.hue };
     if (person)
       try {
-        const o = person({ id: q.id, name: q.name, hue: q.hue, foreign: q.foreign, figure: describeFigure(q.figure) });
+        const o = person({
+          id: q.id,
+          name: q.name,
+          hue: q.hue,
+          foreign: q.foreign,
+          figure: describeFigure(q.figure),
+          self: !!q.self
+        });
         if (o) {
           f.own = o.isObject3D ? { object: o } : o;
           g.add(f.own.object);
@@ -245,21 +254,28 @@ export function createPresence(
     carry({ left = null, right = null } = {}) {
       Object.assign(own, { left, right });
     },
-    /** Call once per frame. me: { x, y, z } */
+    /** Call once per frame. me: { x, y, z }, and with opts.self also dx, dz where the figure looks (else as in link.pose()) and show: false to hide it.
+     *  y is the ground under the feet, jumping with createMoves() is added. If your y already goes up and down with a jump, pass up: 0. */
     update(dt, me) {
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
-        cam = V.setFromMatrixPosition(camera().matrixWorld).clone();
-      if (avatars && !person)
-        rack.choose([...cast.people.values()], (q) => Math.hypot(q.x - cam.x, q.z - cam.z) / S, now);
+        cam = V.setFromMatrixPosition(camera().matrixWorld).clone(),
+        { all } = cast;
+      if (avatars)
+        rack.choose(
+          all.filter((q) => !people.get(q)?.own),
+          (q) => Math.hypot(q.x - cam.x, q.z - cam.z) / S,
+          now
+        );
       for (const [x, l] of looks)
         if (x.gone) {
           l.dispose();
           looks.delete(x);
         }
-      for (const q of cast.people.values()) {
+      let double = false;
+      for (const q of all) {
         let f = people.get(q);
-        if (f?.own && f.asked !== q.figure) {
+        if (f && person && f.asked !== asks(q)) {
           drop(f);
           f = null;
         }
@@ -269,7 +285,7 @@ export function createPresence(
         f.g.position.set(q.x, q.y + hop, q.z);
         f.g.rotation.set(0, Math.atan2(q.dx, q.dz), q.sit ? 0 : q.move.sway);
         f.g.visible = Math.hypot(q.x - me.x, q.z - me.z) < 1500 * S;
-        if (q.out >= 1) f.g.visible = false;
+        if (q.out >= 1 || cast.inside(q, cam)) f.g.visible = false;
         if (f.show !== q.show) {
           f.show = q.show;
           f.m[0].transparent = q.show < 1;
@@ -358,17 +374,25 @@ export function createPresence(
               o.rotation.set(a, 0, b);
             });
         } else if (bagOf(f).size) things.equip(bagOf(f), [], 0, 1, null);
+        if (q.self) {
+          double = f.g.visible;
+          continue;
+        }
         cast.put(
           q.tag,
           ...(q.out > 0.5 ? [null] : screen(q.x, q.y + (q.sit ? 1.2 : 1.98 + over(hs)) * S, q.z, 160 * S))
         );
         if (q.tells) cast.stand(q, aim, d);
       }
-      things.equip(own.bag, [...link.own.held, ...(link.hands?.mine ?? [])], link.pass?.hue ?? 0, 1, (h) =>
-        own[h.side] ? { on: own[h.side], m: null } : null
+      things.equip(
+        own.bag,
+        double ? [] : [...link.own.held, ...(link.hands?.mine ?? [])],
+        link.pass?.hue ?? 0,
+        1,
+        (h) => (own[h.side] ? { on: own[h.side], m: null } : null)
       );
       for (const [q, f] of people)
-        if (cast.people.get(q.id) !== q) {
+        if (q !== cast.self && cast.people.get(q.id) !== q) {
           drop(f);
           people.delete(q);
         }

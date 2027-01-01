@@ -6,6 +6,7 @@ import { bearingOf, dirOf, toGeo } from './geo.js';
 
 const turn = (a, b, k) => (a + (((((b - a) % 360) + 540) % 360) - 180) * k + 360) % 360,
   mix = (a, b, k) => a + (b - a) * k;
+const STALE = 1000; // ms without a position
 
 export class Thing {
   constructor(link, world, id) {
@@ -98,7 +99,8 @@ export class Thing {
   }
   /** Where it is right now, smooth between two messages: { x, y, z, dx, dz, bearing, pitch, roll, speed, up }. For things from another world y is null, use your own ground plus up. */
   where(now = performance.now()) {
-    if (this.driving && this.own) return { ...this.own, speed: this.trail.at(-1)?.v ?? 0, up: 0 };
+    const quiet = now - (this.trail.at(-1)?.t ?? 0) > STALE; // the line is gone: it stands still on this screen, so it has no speed either
+    if (this.driving && this.own) return { ...this.own, speed: quiet ? 0 : (this.trail.at(-1)?.v ?? 0), up: 0 };
     const n = this.trail.length;
     if (!n) return null;
     const t = now - Math.min(450, Math.max(120, this.gap * 1.25));
@@ -130,7 +132,7 @@ export class Thing {
       bearing,
       pitch: mix(a.pitch, b.pitch, k),
       roll: mix(a.roll, b.roll, k),
-      speed: mix(a.v, b.v, k),
+      speed: quiet ? 0 : mix(a.v, b.v, k),
       up: mix(a.up ?? 0, b.up ?? 0, k)
     };
   }

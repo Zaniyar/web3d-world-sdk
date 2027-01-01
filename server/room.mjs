@@ -154,7 +154,7 @@ export class Room {
     Object.assign(s, { name, hue, figure, wears });
     this.known(s);
   }
-  /** What the creator says about shops in this world: true, false, or undefined if they said nothing. */
+  /** What the creator says about shops in this world: false (none), 'plain' (clothes without lettering), true or undefined (as they are). */
   sells(world) {
     return this.worlds.get(world)?.shops;
   }
@@ -262,6 +262,11 @@ export class Room {
     }
     return null;
   }
+  /** Brought somewhere by the server: the jump that follows is allowed. */
+  lift(pid) {
+    const s = this.seats.get(pid);
+    if (s) s.leapt = -1e9;
+  }
   /** Remembers floor for games that hide something. Whoever was just moved by their world does not count: they may be standing in a wall. */
   tread(s, p) {
     if (
@@ -336,7 +341,8 @@ export class Room {
     const s = this.seats.get(pid);
     if (!s?.here) return false;
     s.voice = !!on && !this.quiet(s.world);
-    if (!s.voice && s.ears) {
+    if (s.voice) s.said = null;
+    /* a new line to the voice server knows nothing yet: say again who hears whom */ if (!s.voice && s.ears) {
       s.ears = null;
       s.said = null;
       s.send({ t: 'voice', ears: [], heard: [] });
@@ -665,8 +671,8 @@ export class Room {
   }
 }
 /** What someone wears, by place on the body. 'body' is the whole avatar, 'head' a single piece that is drawn from a code (sdk/worn.js). Each says who made it and where it comes from.
- *  Nobody's world is an advertising space: a piece is drawn without lettering (look) unless the creator allows it (connect.shops: true). Where it is from and how it
- *  really looks (full) is for whoever taps the person. With connect.shops: false only the clothing is left and nothing about a shop.
+ *  A piece looks as it is, logo included. A creator can keep clothes plain (connect.shops: 'plain'): then it is drawn without lettering (look), and how it really
+ *  looks (full) is for whoever taps the person. With connect.shops: false only the clothing is left and nothing about a shop.
  *  only: the creator lets it be seen in their own world and nowhere else. */
 const bare = (look) => (idOf(look) ? look : plainLook(look)); // a thing that describes itself carries no advertising
 export const worn = (s, seenIn, shops) => {
@@ -683,8 +689,8 @@ export const worn = (s, seenIn, shops) => {
               name,
               by,
               world,
-              look: shops ? look : bare(look),
-              ...(!shops && !idOf(look) && { full: look }),
+              look: shops === 'plain' ? bare(look) : look,
+              ...(shops === 'plain' && !idOf(look) && { full: look }),
               shop,
               item,
               how

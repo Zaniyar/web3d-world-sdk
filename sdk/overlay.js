@@ -71,10 +71,11 @@ const limb = (x, y, z, a, b) => {
  * @param opts.ground    (x, z, h) => ground height in the world
  * @param opts.hidden    (x, y, z) => true when something of the world stands in front of this point (optional)
  * @param opts.visitors  'all' (default), 'people', 'own' or 'none'. Own models need scene.js, so 'own' shows people only here.
+ * @param opts.self      true: also draws the visitor, exactly as the others see them, at the spot and in the direction given to update(). Leave out your own figure then.
  * @param opts.avatars   false: people who brought an avatar of their own appear as our simple figure
  */
-export function createOverlay(link, { camera, ground, hidden = () => false, visitors, avatars = true }) {
-  const cast = new Cast(link, { ground, visitors }),
+export function createOverlay(link, { camera, ground, hidden = () => false, visitors, self = false, avatars = true }) {
+  const cast = new Cast(link, { ground, visitors, self }),
     S = cast.S,
     canvas = document.createElement('canvas');
   canvas.style.cssText = 'position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:39';
@@ -290,11 +291,13 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
     count: () => cast.people.size,
     placePortal: (...a) => cast.placePortal(...a),
     portalAt: () => cast.portal && { x: cast.portal.x, z: cast.portal.z },
-    /** Call once per frame. me: { x, y, z } */
+    /** Call once per frame. me: { x, y, z }, and with opts.self also dx, dz where the figure looks (else as in link.pose()) and show: false to hide it.
+     *  y is the ground under the feet, jumping with createMoves() is added. If your y already goes up and down with a jump, pass up: 0. */
     update(dt, me) {
       const now = cast.step(dt, me),
         pt = link.time() ?? now / 1000,
-        [eye, VP] = look();
+        [eye, VP] = look(),
+        { all } = cast;
       drawn.people = drawn.rides = drawn.avatars = drawn.caps = drawn.held = 0;
       const screen = (x, y, z, far) => {
         const p = [x - eye[0], y - eye[1], z - eye[2]],
@@ -330,10 +333,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         );
       if (p) cast.put(p.tag, ...screen(p.x, p.y + 4.1 * S, p.z, 220 * S));
       if (c) cast.put(c.tag, ...screen(c.x, c.y + 9 * S, c.z, 4000 * S));
-      if (
-        !gl ||
-        (clear && !cast.people.size && !cast.rides.size && !cast.passages.size && !cast.shapes.length && !p && !c)
-      )
+      if (!gl || (clear && !all.length && !cast.rides.size && !cast.passages.size && !cast.shapes.length && !p && !c))
         return;
       const r = Math.min(devicePixelRatio, 1.5),
         W = Math.round(innerWidth * r),
@@ -386,7 +386,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
         draw(shape(i.shape), rel(i.x, i.y, i.z, i.yaw, i.pitch, 0, i.s[0] * S, i.s[1] * S, i.s[2] * S), i.color, i.a);
         clear = false;
       }; // games on foot, see play.js
-      if (avatars) rack.choose([...cast.people.values()], (q) => Math.hypot(q.x - eye[0], q.z - eye[2]) / S, now);
+      if (avatars) rack.choose(all, (q) => Math.hypot(q.x - eye[0], q.z - eye[2]) / S, now);
       if (doll)
         for (const [x, l] of doll.looks)
           if (x.gone) {
@@ -397,9 +397,14 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
             doll.looks.delete(x);
           }
       const worn = new Set();
-      for (const q of cast.people.values()) {
+      for (const q of all) {
         const d = Math.hypot(q.x - eye[0], q.z - eye[2]) / S;
-        if (d > 1500 || q.out >= 1 || hidden(q.x, q.y + 1.2 * S, q.z)) continue;
+        if (
+          d > 1500 ||
+          q.out >= 1 ||
+          (q.self ? cast.inside(q, { x: eye[0], y: eye[1], z: eye[2] }) : hidden(q.x, q.y + 1.2 * S, q.z))
+        )
+          continue;
         const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
           M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, q.sit ? 0 : q.move.sway, S),
           own = dress(q.outfit),
