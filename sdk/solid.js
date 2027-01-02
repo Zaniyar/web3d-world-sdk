@@ -2,6 +2,7 @@
 // Copyright 2026 Zaniyar Jahany
 // Turns the parts of a described thing (item.js) into triangles with soft light from above baked into the colours, like the figures in figure.js.
 // The page of Web3D.World has a finer version for close up. Here it has to be small and fast, for a crowd and for worlds without Three.js.
+import { meshOf } from './mesh.js';
 const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255),
   linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4),
   TAU = 2 * Math.PI;
@@ -96,8 +97,8 @@ const FORM = {
     grid(p.map(([y, w, d = w, z = 0]) => round(Math.min(sides, 16), (s, c) => [s * w, y, z + c * d]))),
   ball: ({ s: [w, h, d] }) => {
     const big = Math.max(w, h, d),
-      n = big < 0.02 ? 6 : big < 0.06 ? 8 : 12,
-      m = big < 0.02 ? 4 : big < 0.06 ? 5 : 8;
+      n = big < 0.02 ? 10 : big < 0.06 ? 12 : 16,
+      m = big < 0.02 ? 6 : big < 0.06 ? 8 : 10;
     return grid(
       Array.from({ length: m + 1 }, (_, i) => {
         const a = (i / m - 0.5) * Math.PI,
@@ -105,6 +106,10 @@ const FORM = {
         return round(n, (s, c) => [s * w * q, Math.sin(a) * h, c * d * q]);
       })
     );
+  },
+  mesh: ({ d }, far) => {
+    const m = meshOf(d);
+    return m.faces(far ? m.far : m.index);
   },
   box: ({ s, r = 0 }) => {
     const [w, h, d] = s.map((v) => v / 2),
@@ -195,7 +200,7 @@ const FORM = {
   }
 };
 /** Turned like Object3D.rotation.set(x, y, z) in Three.js. */
-function turnedBy([x, y, z]) {
+export function turnedBy([x, y, z]) {
   const a = Math.cos(x),
     b = Math.sin(x),
     c = Math.cos(y),
@@ -210,18 +215,18 @@ function turnedBy([x, y, z]) {
 }
 
 const made = new WeakMap();
-/** { tri, shade } for a list of parts. flip: mirrored left to right, for the other shoe. lin: colours for engines that calculate in linear light. */
-export function solid(parts, { flip = false, lin = false } = {}) {
+/** { tri, shade } for a list of parts. flip: mirrored left to right, for the other shoe. lin: colours for engines that calculate in linear light. far: fewer triangles where there is a simpler version. */
+export function solid(parts, { flip = false, lin = false, far = false } = {}) {
   let all = made.get(parts);
   if (!all) made.set(parts, (all = {}));
-  const key = `${flip}${lin}`;
+  const key = `${flip}${lin}${far && parts[0].form === 'mesh'}`;
   if (all[key]) return all[key];
   const tri = [],
     shade = [];
   for (const q of parts) {
     const C = rgb(q.c),
       turn = turnedBy(q.turn),
-      list = FORM[q.form](q);
+      list = FORM[q.form](q, far);
     for (const mirror of q.twice ? [false, true] : [false]) {
       const M = mirror !== flip,
         side = ([x, y, z]) => (M ? [-x, y, z] : [x, y, z]);
@@ -240,7 +245,7 @@ export function solid(parts, { flip = false, lin = false } = {}) {
                       (q.m === 'metal' || q.m === 'plastic' ? 0.1 * Math.max(0, n[1]) ** 3 : 0)
                   );
           tri.push(...side(p.map((v, j) => v + q.at[j])));
-          shade.push(...C.map((v) => (lin ? linear(Math.min(1, v * k)) : Math.min(1, v * k))));
+          shade.push(...(t[6]?.[i] ?? C).map((v) => (lin ? linear(Math.min(1, v * k)) : Math.min(1, v * k))));
         }
     }
   }

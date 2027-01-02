@@ -16,5 +16,8 @@ h2 { font-size: 14px; margin: 0 0 6px; }
 ul { list-style: none; margin: 0 0 10px; padding: 0; }
 li::before { content: '○'; display: inline-block; width: 1.5em; color: #7f92b3; }
 li.yes::before { content: '✓'; color: #8ff3e4; }
+#menu { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; max-height: 40%; overflow: auto; }
+#menu:empty { display: none; }
+#menu button[aria-pressed='true'] { border-color: #8ff3e4; color: #8ff3e4; }
 pre { flex: 1; margin: 0; overflow: auto; font: 12px/1.45 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; color: #b7c6dd; }
 @media (max-width: 760px) { body { grid-template: auto 1fr / 1fr; } aside { display: none; } }

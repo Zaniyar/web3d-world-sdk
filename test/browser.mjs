@@ -47,6 +47,21 @@ try {
   await Promise.all([count(a.world, 1), count(b.world, 1)]);
   console.log('ok  two people in two versions of the square see each other');
 
+  const lamp = a.page.locator('#menu button', { hasText: 'Lamp' }).first(),
+    lit = await lamp.getAttribute('aria-pressed');
+  await lamp.click();
+  await a.page.waitForFunction(
+    (was) =>
+      [...document.querySelectorAll('#menu button')]
+        .find((x) => x.textContent.startsWith('Lamp'))
+        .getAttribute('aria-pressed') !== was,
+    lit,
+    { timeout: 10000 }
+  );
+  await lamp.click();
+  await a.page.locator('#menu button', { hasText: 'Places: Square' }).click();
+  console.log("ok  the world's own buttons work from the test page");
+
   const second = await open('hallo');
   await a.page.selectOption('#hour', '22');
   await Promise.all(

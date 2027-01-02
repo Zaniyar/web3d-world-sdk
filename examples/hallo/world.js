@@ -160,6 +160,30 @@ connect().then((link) => {
           : { en: 'Light on', de: 'Licht an', ku: 'Vêxe' },
       run: () => toggle()
     });
+  // Your own buttons go into our round menu, on the computer, the phone and in VR. A switch shows its state, a list opens a choice.
+  if (!NIGHT) {
+    link.menu.add('lamp', {
+      label: { en: 'Lamp', de: 'Lampe', ku: 'Lampe' },
+      icon: 'light',
+      key: 'E',
+      on: () => light.value === true,
+      run: () => toggle()
+    });
+    const spots = {
+      square: [{ en: 'Square', de: 'Platz', ku: 'Meydan' }, 0, 0],
+      lamp: [{ en: 'The lamp', de: 'Die Lampe', ku: 'Lampe' }, 0, -11],
+      car: [{ en: 'The car', de: 'Das Auto', ku: 'Erebe' }, -1, -3]
+    };
+    link.menu.add('places', {
+      label: { en: 'Places', de: 'Orte', ku: 'Cih' },
+      icon: 'pin',
+      can: () => !taxi || taxi.seat === null,
+      list: Object.entries(spots).map(([id, [label]]) => ({ id, label })),
+      run: (id) => {
+        [, me.x, me.z] = spots[id];
+      }
+    });
+  }
   // Vehicles: described once, then everyone can get in. The server gives each seat to one person only and passes on where the driver goes.
   // In the versions next door the SDK draws a neutral car in its place. Press F to get in and out.
   if (!NIGHT) {

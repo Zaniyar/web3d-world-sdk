@@ -160,6 +160,21 @@ async function turn(hour) {
   if (!r.ok) state(r.error === 'held' ? `Someone just changed the time, try again in ${r.wait} s` : r.error);
 }
 
+// ---- The world's own buttons (link.menu). On web3d.world they are in the round menu, here they are plain buttons.
+function buttons(items) {
+  const one = (x, id, sub, before = '') => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = before + x.label + (x.key ? ` (${x.key})` : '');
+    if ('on' in x) b.setAttribute('aria-pressed', x.on);
+    b.onclick = () => tell({ type: 'menu', id, sub });
+    return b;
+  };
+  $('menu').replaceChildren(
+    ...items.flatMap((x) => (x.list ? x.list.map((y) => one(y, x.id, y.id, `${x.label}: `)) : [one(x, x.id)]))
+  );
+}
+
 // ---- Travelling
 /** @param spot { lat, lon, bearing }: switch to another world exactly where the traveller stands
  *  @param ride { id, seat }: a seat that is reserved in that world */
@@ -174,6 +189,7 @@ async function travel(id, spot = null, ride = null) {
   }
   for (const li of document.querySelectorAll('#done li')) li.classList.remove('yes');
   $('log').textContent = '';
+  buttons([]);
   const frame = document.createElement('iframe'),
     a = r.arrival;
   frame.title = world.name;
@@ -262,9 +278,12 @@ async function hear(t, m) {
       const next = worlds[(worlds.indexOf(t.world) + 1) % worlds.length];
       return travel(worlds.some((w) => w.id === rest.to) ? rest.to : next.id);
     }
+    case 'menu':
+      return buttons(rest.items ?? []);
     case 'figures':
       return answer({ ok: true, list: [] });
     case 'avatar':
+    case 'life':
       return answer({ ok: false, error: 'missing' });
     case 'offer':
       return state(`On Web3D.World, a window with the figure "${String(rest.key).slice(0, 41)}" opens here`);

@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Zaniyar Jahany
 // Single pieces that people wear on top of their figure, such as a cap they bought in a shop. Like the figure itself they travel as a short code,
-// never as a file: "beanie.<colour>.<thread>" plus, if the maker wants, ".<width>.<pixels>" for something stitched on the front.
+// never as a file: "beanie.<colour>.<thread>" plus, if the maker wants, ".<width>.<pixels>" for something stitched on the front, and ".<x>_<y>_<size>" for where on the chest it is.
 // Everything is made here from that code. A code this version does not know is simply not drawn.
 
 /** Which shape goes where on the body. Only ever add. */
 export const SHAPES = { beanie: 'head', shirt: 'top', sweater: 'top', hoodie: 'top' };
-export const STITCH = { width: 96, height: 48 };
-const CODE = /^([a-z]{2,16})\.([0-9a-f]{6})\.([0-9a-f]{6})(?:\.(\d{1,2})\.([\w-]{1,800}))?$/,
+export const STITCH = { width: 96, height: 48 },
+  WIDEST = 192; // STITCH: what the page for shops draws. A long line of letters may be up to WIDEST pixels wide.
+const CODE =
+    /^([a-z]{2,16})\.([0-9a-f]{6})\.([0-9a-f]{6})(?:\.(\d{1,3})\.([\w-]{1,800})(?:\.(-?\d{1,3})_(\d{1,3})_(\d{1,3}))?)?$/,
   ABC = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
-/** The code as { shape, slot, color, thread, stitch }, or null if it is not one of ours. stitch: { w, h, on(x, y) }, y from the top. */
+/** The code as { shape, slot, color, thread, stitch }, or null if it is not one of ours. stitch: { w, h, on(x, y) }, y from the top, and at: null for the middle of the chest, large, or { x, y, size }
+ *  in millimetres on our figure: x from the middle to the wearer's left, y from the collar down to the middle of the picture, size its width. Only tops have a place. */
 export function readLook(code) {
   const m = typeof code === 'string' ? CODE.exec(code) : null;
   if (!m || !Object.hasOwn(SHAPES, m[1])) return null;
@@ -18,19 +21,33 @@ export function readLook(code) {
   if (m[4]) {
     const w = Number(m[4]),
       h = Math.floor((m[5].length * 6) / w);
-    if (w < 8 || w > STITCH.width || h < 1 || h > STITCH.height) return null;
+    if (w < 8 || w > WIDEST || h < 1 || h > STITCH.height) return null;
     const on = (x, y) => {
       const i = y * w + x;
       return x >= 0 && x < w && y >= 0 && y < h && !!((ABC.indexOf(m[5][Math.floor(i / 6)]) >> (5 - (i % 6))) & 1);
     };
-    stitch = { w, h, on };
+    stitch = { w, h, on, at: null };
+    if (m[6]) {
+      const [x, y, size] = [m[6], m[7], m[8]].map(Number),
+        tall = (size / w) * h;
+      if (SHAPES[m[1]] !== 'top' || size < 20 || Math.abs(x) + size / 2 > 140 || y - tall / 2 < 0 || y + tall / 2 > 350)
+        return null;
+      stitch.at = { x, y, size };
+    }
   }
   return { shape: m[1], slot: SHAPES[m[1]], color: '#' + m[2], thread: '#' + m[3], stitch };
 }
-/** The other direction. stitch: { w, pixels } with the pixels packed row by row, six in each letter of base64url. Returns null when something does not fit. */
+/** The other direction. stitch: { w, pixels, at } with the pixels packed row by row, six in each letter of base64url. Returns null when something does not fit. */
 export function writeLook({ shape, color, thread, stitch = null }) {
   const hex = (c) => String(c).replace(/^#/, '').toLowerCase(),
-    code = [shape, hex(color), hex(thread), ...(stitch ? [stitch.w, stitch.pixels] : [])].join('.');
+    code = [
+      shape,
+      hex(color),
+      hex(thread),
+      ...(stitch
+        ? [stitch.w, stitch.pixels, ...(stitch.at ? [[stitch.at.x, stitch.at.y, stitch.at.size].join('_')] : [])]
+        : [])
+    ].join('.');
   return readLook(code) ? code : null;
 }
 
@@ -124,12 +141,14 @@ function stitched(k, look, at) {
       x = e - 1;
     }
 }
+const COLLAR = 1.43;
 /** The picture on the chest of a shirt. rows: the rings of the shirt from bottom to top, [y, half width, half depth, z]. */
 export function print(k, look, rows, simple) {
   if (simple || !look.stitch) return;
-  const { w, h } = look.stitch,
-    step = Math.min(0.2 / w, 0.13 / h),
-    top = 1.36;
+  const { w, h, at } = look.stitch,
+    step = at ? at.size / 1000 / w : Math.min(0.2 / w, 0.13 / h),
+    mid = at ? at.x / 1000 : 0,
+    top = at ? COLLAR - at.y / 1000 + (h / 2) * step : 1.36;
   const ring = (y) => {
     const j = Math.max(
         1,
@@ -141,7 +160,7 @@ export function print(k, look, rows, simple) {
     return [1, 2, 3].map((i) => (a[i] ?? 0) + ((b[i] ?? 0) - (a[i] ?? 0)) * t);
   };
   stitched(k, look, (px, py) => {
-    const x = (px - w / 2) * step,
+    const x = mid + (px - w / 2) * step,
       y = top - py * step,
       [W, D, Z] = ring(y),
       a = Math.asin(Math.max(-1, Math.min(1, x / W)));

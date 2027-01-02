@@ -3,10 +3,10 @@
 // The same as scene.js for worlds without Three.js: people, vehicles from other versions of this place and the portal on a clear layer over the world.
 // The world only says where its camera is. The layer cannot see the world's depth, so walls hide nobody unless the world answers "hidden".
 import { Cast } from './cast.js';
-import { crown, flattens, matrices, Rack, wornOf } from './avatar.js';
+import { BONES, bonesOf, crown, flattens, matrices, Rack, wornOf } from './avatar.js';
 import { dress, partOf } from './figure.js';
-import { bentArm, bentBoth, fit, gripAt, lift, over, shapeOf } from './hands.js';
-import { BODY, FAR, joints, model, ring } from './models.js';
+import { bentArm, bentBoth, easyArm, fit, gripAt, lift, over, shapeOf } from './hands.js';
+import { BODY, FAR, joints, model, ring, waving } from './models.js';
 
 const VS = `#version 300 es
 in vec3 p; in vec3 c; uniform mat4 M, VP; out vec3 v; void main() { v = c; gl_Position = VP * M * vec4(p, 1.0); }`;
@@ -14,7 +14,7 @@ const FS = `#version 300 es
 precision mediump float; in vec3 v; uniform vec4 k; uniform float lit; out vec4 o; void main() { vec3 q = k.rgb * mix(vec3(1.0), v, lit); o = vec4(q * k.a, k.a); }`;
 // Avatars people brought along: one mesh that bends at seven joints, with a picture, see avatar.js
 const VA = `#version 300 es
-in vec3 p; in vec2 t; in vec4 s; in vec3 c; uniform mat4 M, VP, B[7]; out vec3 v; out vec2 u; void main() { v = c; u = t; vec4 q = vec4(p * 2.6, 1.0); q = B[int(s.x)] * q * s.z / 255.0 + B[int(s.y)] * q * s.w / 255.0; gl_Position = VP * M * vec4(q.xyz, 1.0); }`;
+in vec3 p; in vec2 t; in vec4 s; in vec3 c; uniform mat4 M, VP, B[11]; out vec3 v; out vec2 u; void main() { v = c; u = t; vec4 q = vec4(p * 2.6, 1.0); q = B[int(s.x)] * q * s.z / 255.0 + B[int(s.y)] * q * s.w / 255.0; gl_Position = VP * M * vec4(q.xyz, 1.0); }`;
 const FA = `#version 300 es
 precision mediump float; in vec3 v; in vec2 u; uniform sampler2D map; uniform float a, cut; out vec4 o; void main() { vec4 q = texture(map, u); if (q.a < cut) discard; o = vec4(q.rgb * v * a, a); }`;
 const hsl = (h, s, l) => {
@@ -177,7 +177,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       [
         [d.position, 3, gl.SHORT, true, 8],
         [d.uv, 2, gl.UNSIGNED_SHORT, true, 4],
-        [d.skin, 4, gl.UNSIGNED_BYTE, false, 4],
+        [bonesOf(d), 4, gl.UNSIGNED_BYTE, false, 4],
         [d.light, 3, gl.UNSIGNED_BYTE, true, 4]
       ].forEach(([data, n, type, norm, step], i) => {
         fill(gl.ARRAY_BUFFER, data);
@@ -193,7 +193,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(112), bent: new Map() }));
+      doll.looks.set(x, (l = { vao, bufs, map, B: new Float32Array(16 * BONES), bent: new Map() }));
     }
     const on = wornOf(x.d, code, things),
       base = flattens(x.d, code, things) ? crown(x.d).position : x.d.position,
@@ -406,8 +406,8 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
           (q.self ? cast.inside(q, { x: eye[0], y: eye[1], z: eye[2] }) : hidden(q.x, q.y + 1.2 * S, q.z))
         )
           continue;
-        const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
-          M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, q.sit ? 0 : q.move.sway, S),
+        const hop = q.sit ? 0 : q.move.up * S,
+          M = rel(q.x, q.y + hop, q.z, Math.atan2(q.dx, q.dz), 0, q.sit ? 0 : q.move.sway + (q.lean ?? 0), S),
           own = dress(q.outfit),
           rgb = own ? [1, 1, 1] : hsl(q.hue, 0.8, 0.66);
         clear = false;
@@ -421,6 +421,7 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
                   phase: q.phase,
                   sit: q.sit,
                   wave: now < q.wave ? now / 1000 : 0,
+                  hi: waving(q.wave, now),
                   w: q.move.w,
                   th: q.move.th,
                   down: q.move.low
@@ -446,11 +447,10 @@ export function createOverlay(link, { camera, ground, hidden = () => false, visi
           for (const [i, [part, ...j]] of js.entries()) {
             const h = part === 'arm' && hs.find((h) => h.side === (i > 3 ? 'right' : 'left'));
             let b = own ? partOf(own, part, i) : BODY[part];
-            if (h) {
-              b = bentArm(b, h);
-              worn.add(b.tri);
-            }
-            draw(shape(b), mul(M, limb(...j)), rgb, q.show);
+            if (h) b = bentArm(b, h);
+            else if (part === 'arm' && j[5]) b = easyArm(b, j[5]);
+            if (part === 'arm') worn.add(b.tri);
+            draw(shape(b), mul(M, limb(...j.slice(0, 5))), rgb, q.show);
           }
       }
       for (const k of kept)

@@ -431,15 +431,73 @@ export const BODY = {
     10
   )
 };
-/** Where the parts go right now: [part, x, y, z, turn about x, turn about z]. walk: 0 stands, 1 walks, up to 2 runs. phase: one step pair is 2π. w, th: the arm of a slap, down: how low the hips are when ducking, see moves.js. */
-export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 0, down = 0 } = {}) {
+/** How far someone is into waving, 0 to 1: the arm goes up and comes down softly. until: when the wave ends, both times as from performance.now(). */
+export const waving = (until, now, long = 2600) => {
+  const soft = (x) => {
+    const k = Math.max(0, Math.min(1, x));
+    return k * k * (3 - 2 * k);
+  };
+  return until > now ? soft((now - until + long) / 320) * soft((until - now) / 380) : 0;
+};
+/** One step pair of real people who walk and run, averaged from motion capture (Microsoft Rocketbox, MIT), with the long calm steps of a brisk walk: mean, then cosine and sine of the first three harmonics, in radians. hip: forward,
+ *  knee: bent, arm: back, ex and ez: the elbow. The left side; the right one is half a turn later. */
+export const STEP = {
+  walk: {
+    hip: [0.17, 0.0, 0.53, 0.051, 0.072, 0.028, 0.03],
+    knee: [0.53, 0.378, 0.026, 0.288, 0.011, 0.088, 0.069],
+    arm: [0.05, -0.055, 0.31, 0.011, -0.008, 0.002, 0.0],
+    ex: [-0.312, -0.044, 0.114, 0.033, 0.012, 0.005, -0.001],
+    ez: [-0.027, -0.002, 0.05, 0.004, 0.004, 0.007, 0.003]
+  },
+  run: {
+    hip: [0.308, 0.0, 0.639, 0.14, 0.132, -0.045, -0.052],
+    knee: [1.057, 0.759, 0.159, 0.387, 0.236, -0.079, -0.105],
+    arm: [0.503, 0.083, 0.485, 0.097, -0.052, 0.023, 0.011],
+    ex: [-1.698, 0.127, 0.526, 0.179, 0.037, 0.013, -0.006],
+    ez: [-0.085, -0.199, 0.272, 0.035, 0.106, 0.029, 0.03]
+  }
+};
+const at = (c, p) =>
+    c[0] +
+    c[1] * Math.cos(p) +
+    c[2] * Math.sin(p) +
+    c[3] * Math.cos(2 * p) +
+    c[4] * Math.sin(2 * p) +
+    c[5] * Math.cos(3 * p) +
+    c[6] * Math.sin(3 * p),
+  SHIN = 0.45;
+const limb = (k, p, walk) => {
+  const a = Math.min(1, walk),
+    r = Math.max(0, Math.min(1, walk - 1));
+  return at(STEP.walk[k], p) * a * (1 - r) + at(STEP.run[k], p) * r;
+};
+/** Metres for one step pair at a pace in metres a second: people walk up to about 2.4, then they run. gaitAt: 0 stands, 1 walks, 2 runs. */
+export const strideOf = (v) => {
+  const r = Math.max(0, Math.min(1, (v - 2.4) / 0.9));
+  return (1 + 0.5 * Math.min(v, 2.6)) * (1 - r) + (1.3 + 0.43 * v) * r;
+};
+export const gaitAt = (v) =>
+  v < 0.12 ? 0 : v < 2.4 ? Math.min(1, (v / 1.9) ** 0.6) : 1 + Math.min(1, (v - 2.4) / 0.9);
+/** Where the parts go right now: [part, x, y, z, turn about x, turn about z]. Arms have a seventh entry where the elbow bends: { x, z, y, hx, hz, hy }, the turns of the
+ *  forearm about x (negative: forward), z and its own axis, then those of the hand. hi: how far the waving arm is up, see waving(). walk: 0 stands, 1 walks, up to 2 runs. phase: one step pair is 2π. w, th: the arm of a slap, down: how low the hips are when ducking, see moves.js. */
+export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 0, down = 0, hi = 1 } = {}) {
   if (sit) down = 0;
   const fold = down > 0 ? Math.acos(1 - down / (2 * THIGH)) : 0;
   const out = [],
     run = Math.max(0, walk - 1),
     low = sit ? HIP : 0,
-    lift = sit ? -low : (-0.02 * walk * (1 + Math.cos(phase * 2))) / 2 - 0.03 * run - 0.73 * down,
-    lean = sit ? (sit === 'bike' ? 0.45 : sit === 'car' ? -0.28 : -0.1) : 0.04 * walk + 0.12 * run + down * 0.7;
+    leg = (p) => {
+      const a = limb('hip', p, walk);
+      return THIGH * Math.cos(a) + SHIN * Math.cos(a - limb('knee', p, walk));
+    },
+    lift = sit
+      ? -low
+      : Math.max(leg(phase), leg(phase + Math.PI)) -
+        THIGH -
+        SHIN /* one foot is on the ground */ +
+        run * 0.11 * Math.max(0, 0.1 - Math.cos(2 * phase - 0.2)) /* and when running none */ -
+        0.73 * down,
+    lean = sit ? (sit === 'bike' ? 0.45 : sit === 'car' ? -0.28 : -0.1) : 0.03 * walk + 0.09 * run + down * 0.7;
   out.push(['trunk', 0, lift + HIP * (1 - Math.cos(lean)), -HIP * Math.sin(lean), lean, 0]);
   for (const s of [1, -1]) {
     const p = phase + (s > 0 ? 0 : Math.PI),
@@ -451,14 +509,14 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 
             : sit === 'car'
               ? 1.62
               : 1.4
-        : (0.42 * Math.min(1, walk) + 0.25 * run) * Math.sin(p) * (1 - down) + fold,
+        : limb('hip', p, walk) * (1 - down) + fold,
       bend = sit
         ? sit === 'bike'
           ? 1.1 + 0.4 * Math.cos(p)
           : sit === 'car'
             ? 0.75
             : 1.25
-        : Math.min(1, walk) * (0.12 + (0.55 + 0.7 * run) * Math.max(0, Math.cos(p)) ** 1.5) * (1 - down) + 2 * fold;
+        : Math.max(0, limb('knee', p, walk)) * (1 - down) + 2 * fold;
     const y = HIP + lift,
       side = s * (sit === 'horse' ? 0.2 : 0.095);
     out.push(
@@ -466,15 +524,11 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 
       ['shin', side, y - Math.cos(swing) * THIGH, Math.sin(swing) * THIGH, bend - swing, 0]
     );
     const up = wave > 0 && s < 0,
-      reach = sit
-        ? sit === 'seat'
-          ? 0.5
-          : sit === 'car'
-            ? 1.0
-            : 1.05
-        : -(0.36 * Math.min(1, walk) + 0.4 * run) * Math.sin(p) + 0.25 * run,
+      step = Math.min(1, walk),
+      reach = sit ? (sit === 'seat' ? 0.5 : sit === 'car' ? 1.0 : 1.05) : -limb('arm', p, walk),
       sy = HIP + lift + (SHOULDER - HIP) * Math.cos(lean),
-      sz = (SHOULDER - HIP) * Math.sin(lean);
+      sz =
+        (SHOULDER - HIP) * Math.sin(lean) - (sit ? 0 : 0.03 * step * Math.sin(p)); /* shoulders turn against the hips */
     out.push(
       up && sit === 'car'
         ? [
@@ -485,12 +539,45 @@ export function joints({ walk = 0, phase = 0, sit = null, wave = 0, w = 0, th = 
             -1.9,
             0.36 + Math.sin(wave * 9) * 0.36
           ] /* under the roof, and away from the door */
-        : up
-          ? ['arm', s * 0.215, sy, sz, -0.25, Math.PI * 0.86 * s + Math.sin(wave * 9) * 0.28]
-          : ['arm', s * 0.215, sy, sz, ...(w > 0 && s < 0 && !sit ? aim(w, th, -reach, s * 0.09) : [-reach, s * 0.09])]
+        : hail(up ? hi : 0, wave, [
+            'arm',
+            s * 0.215,
+            sy,
+            sz,
+            ...(w > 0 && s < 0 && !sit
+              ? aim(w, th, -reach, s * 0.09)
+              : [-reach, s * (0.09 - 0.025 * step * (0.5 - 0.5 * Math.sin(p)) + 0.07 * run)]),
+            sit || (w > 0 && s < 0)
+              ? null
+              : {
+                  x: -0.16 * (1 - step) + limb('ex', p, walk),
+                  z: s * limb('ez', p, walk),
+                  y: 0,
+                  hx: 0.1 * step * (1 - run) * Math.sin(p - 1.3),
+                  hz: 0,
+                  hy: 0
+                }
+          ])
     );
   }
   return out;
+}
+/** The right arm waves: the upper arm goes out to the side, the elbow bends, the palm turns to the front, and the hand follows the forearm a little late. */
+function hail(k, t, j) {
+  if (!k) return j;
+  const m = (a, b) => a + (b - a) * k,
+    e = j[6] ?? { x: 0, z: 0, y: 0, hx: 0, hz: 0, hy: 0 },
+    s = Math.sin(t * 9),
+    late = Math.sin(t * 9 - 1.1);
+  return [
+    j[0],
+    j[1] + 0.012 * k,
+    j[2] + 0.022 * k,
+    j[3],
+    m(j[4], -0.3),
+    m(j[5], -0.98 - 0.05 * s),
+    { x: m(e.x, -0.12), z: -k * (1.86 + 0.27 * s), y: -0.75 * k, hx: 0, hz: -0.3 * late * k, hy: -0.8 * k }
+  ];
 }
 /** The right arm on its way from where it hangs to the swing, as turns about x and z. */
 function aim(w, th, a, b) {

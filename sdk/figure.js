@@ -44,7 +44,62 @@ export const CHOICES = {
   shoes: ['#f3f2ee', '#1c1e22', '#7a4b30', '#c2477a', '#2f6f8f', '#e2c24d'],
   extra: ['none', 'glasses', 'cap', 'hat', 'headphones', 'backpack'],
   build: ['slim', 'middle', 'wide'],
-  face: ['mei', 'isaac', 'helen', 'tomas', 'rosa', 'nico', 'clara', 'samuel']
+  face: ['mei', 'isaac', 'helen', 'tomas', 'rosa', 'nico', 'clara', 'samuel'],
+  real: ['none', 'lena', 'nico', 'malik', 'yuna', 'amara', 'iris', 'freya', 'kofi', 'ren', 'otto'],
+  // What is changed about someone realistic. 'own' is always the way they came.
+  outfit: ['own', 'lena', 'nico', 'malik', 'yuna', 'amara', 'iris', 'freya', 'kofi', 'ren', 'otto'],
+  tone: ['own', '#dba88c', '#d09673', '#c08058', '#a86a45', '#8a5235', '#6e3f29', '#553020', '#3d2218'],
+  mane: [
+    'own',
+    '#17120f',
+    '#3a261b',
+    '#6b452c',
+    '#a0703f',
+    '#d9b877',
+    '#a63f22',
+    '#8f9296',
+    '#eceae4',
+    '#2f7f86',
+    '#c65b9a',
+    '#6c5bd0'
+  ],
+  iris: ['own', '#4a2c18', '#8a6a3c', '#4d7a4a', '#3f86b8', '#7d8a94', '#2f8f86'],
+  upper: [
+    'own',
+    '#f1efe8',
+    '#22262d',
+    '#2f6f8f',
+    '#1fae9f',
+    '#3e7a4d',
+    '#7a5bc4',
+    '#c2477a',
+    '#b3323c',
+    '#e2c24d',
+    '#7b8794',
+    '#23386b',
+    '#a9d6e8'
+  ],
+  lower: ['own', '#2b3a55', '#20242a', '#60666c', '#8d8268', '#3d4b3d', '#d3cdbd', '#6d2f45', '#1fae9f'],
+  sole: ['own', '#f3f2ee', '#1c1e22', '#7a4b30', '#c2477a', '#2f6f8f', '#e2c24d'],
+  gear: ['none', 'glasses', 'cap', 'hat', 'headphones', 'backpack'],
+  frame: ['own', 'slim', 'wide']
+};
+/** The fields of someone realistic, from real on. */
+const LIVING = Object.keys(CHOICES).slice(Object.keys(CHOICES).indexOf('real'));
+/** Someone realistic instead: a whole person with a character of their own, see life.js. What was put together before stays in the code underneath. */
+export const PEOPLE = CHOICES.real.slice(1);
+/** The simple figure that looks most like them, for far away, while loading, and for worlds that dress figures of their own. */
+const LIKE = {
+  lena: '114036001006',
+  nico: '13002a010211',
+  malik: '16a032000017',
+  yuna: '106121101000',
+  amara: '143001112004',
+  iris: '11521a211002',
+  freya: '107437031006',
+  kofi: '153021030017',
+  ren: '116001022013',
+  otto: '110639011013'
 };
 /** The faces of the detailed figure, all invented people. The simple figure below has only one. */
 export const FACES = CHOICES.face;
@@ -64,7 +119,7 @@ export function readFigure(code) {
   const f = {};
   for (const [i, k] of FIELDS.entries()) {
     if (i + 1 >= code.length) {
-      f[k] = faceFor(f);
+      f[k] = k === 'face' ? faceFor(f) : 0;
       continue;
     }
     f[k] = parseInt(code[i + 1], 36);
@@ -72,15 +127,70 @@ export function readFigure(code) {
   }
   return f;
 }
-export const writeFigure = (f) => VERSION + FIELDS.map((k) => (f[k] ?? 0).toString(36)).join('');
+export const writeFigure = (f) => {
+  const last = f.real ? LIVING.findLastIndex((k) => f[k]) : -1;
+  return (
+    VERSION +
+    FIELDS.filter((k) => !LIVING.includes(k) || LIVING.indexOf(k) <= last)
+      .map((k) => (f[k] ?? 0).toString(36))
+      .join('')
+  );
+};
+/** Which realistic person a code or the id of an avatar stands for, or null. */
+export const personOf = (code) => {
+  const f = typeof code === 'string' ? readFigure(code.replace(/^kit-/, '').split('+')[0]) : null;
+  return f?.real ? CHOICES.real[f.real] : null;
+};
+const alike = (code) => {
+  const who = personOf(code);
+  if (!who) return code;
+  const f = readFigure(code),
+    g = readFigure(LIKE[who]),
+    body = f.outfit ? readFigure(LIKE[CHOICES.outfit[f.outfit]]) : g,
+    pick = (k, from) => {
+      if (f[from]) g[k] = f[from] - 1;
+    };
+  for (const k of ['top', 'topColor', 'legs', 'legsColor', 'shoes']) g[k] = body[k];
+  pick('skin', 'tone');
+  pick('hairColor', 'mane');
+  pick('topColor', 'upper');
+  pick('legsColor', 'lower');
+  pick('shoes', 'sole');
+  if (f.gear) g.extra = f.gear;
+  if (f.frame) g.build = f.frame === 1 ? 0 : 2;
+  return writeFigure(g);
+};
+/** What makes up someone realistic, by name: { head, wear, skin, hair, eyes, top, legs, shoes, extra, build }, or null. Missing: as they came. */
+export const livingOf = (code) => {
+  const who = personOf(code);
+  if (!who) return null;
+  const f = readFigure(code.replace(/^kit-/, '').split('+')[0]),
+    is = (k) => (f[k] ? CHOICES[k][f[k]] : undefined);
+  return {
+    head: who,
+    wear: is('outfit') ?? who,
+    skin: is('tone'),
+    hair: is('mane'),
+    eyes: is('iris'),
+    top: is('upper'),
+    legs: is('lower'),
+    shoes: is('sole'),
+    extra: is('gear'),
+    build: [0, -1, 1][f.frame]
+  };
+};
 /** The code without the fields that came later, for copies of this file that do not know them. */
-export const shortFigure = (code) => (readFigure(code) ? code.slice(0, 1 + FIRST) : code);
+export const shortFigure = (code) => (readFigure(code) ? alike(code).slice(0, 1 + FIRST) : code);
 /** Any figure at all, for the button with the dice. */
 export const anyFigure = (random = Math.random) =>
-  writeFigure(Object.fromEntries(FIELDS.map((k) => [k, Math.floor(random() * CHOICES[k].length)])));
+  writeFigure(
+    Object.fromEntries(
+      FIELDS.filter((k) => !LIVING.includes(k)).map((k) => [k, Math.floor(random() * CHOICES[k].length)])
+    )
+  );
 /** The chosen words and colours, for worlds that dress figures of their own: { skin: '#…', hair: 'bob', hairColor: '#…', … } */
 export const describeFigure = (code) => {
-  const f = readFigure(code);
+  const f = readFigure(alike(code));
   return f && Object.fromEntries(FIELDS.slice(0, FIRST).map((k) => [k, CHOICES[k][f[k]]]));
 };
 
@@ -929,7 +1039,7 @@ export function piece(code, lin = false) {
 }
 /** The extra of a figure alone, for the detailed figure (public/tailor.js): { place, flat, tri, shade }, or null. Glasses are not made here. */
 export function accessory(code) {
-  const f = readFigure(code),
+  const f = readFigure(personOf(code) ? alike(code) : code),
     extra = f && CHOICES.extra[f.extra],
     k = kit();
   if (!f || extra === 'none' || extra === 'glasses') return null;
@@ -959,6 +1069,12 @@ export function kitOf(figure, wears) {
     );
   places.delete('hair');
   const top = looks.find((l) => readLook(l)?.slot === 'top');
+  if (personOf(figure)) {
+    const f = readFigure(figure);
+    if (places.has(EXTRA[CHOICES.gear[f.gear]])) f.gear = 0;
+    const shirt = CUT[readLook(top)?.shape] ? '+' + top : '';
+    return { id: 'kit-' + writeFigure(Object.fromEntries(LIVING.map((k) => [k, f[k]]))) + shirt };
+  } // the same for everyone who chose the same
   return { id: 'kit-' + under(writeFigure(readFigure(figure)), places) + (top ? '+' + top : '') };
 }
 /** The parts of a figure as { trunk, thigh, shin, arm, arm2, far }, each { tri, shade } like BODY in models.js, or null for the plain figure. arm2 is the right arm.
@@ -973,7 +1089,7 @@ export function dress(code, lin = false) {
     const l = readLook(w);
     if (l && !full.has(l.slot)) looks[l.slot] ??= l;
   }
-  const f = readFigure(things.length ? under(base, full) : base),
+  const f = readFigure(things.length ? under(alike(base), full) : alike(base)),
     hue = !f && (things.length || Object.keys(looks).length) ? /^h(\d{1,3})$/.exec(base) : null;
   if (!f && !hue) return null;
   const key = code + lin;
@@ -994,9 +1110,9 @@ export function dress(code, lin = false) {
       const d = all();
       for (const t of things)
         if (t.place === 'feet') {
-          d.shin2 = more(d.shin2 ?? d.shin, solid(t.parts, { flip: true, lin }));
-          d.shin = more(d.shin, solid(t.parts, { lin }));
-        } else d.trunk = more(d.trunk, solid(t.parts, { lin }));
+          d.shin2 = more(d.shin2 ?? d.shin, solid(t.parts, { flip: true, lin, far: rough }));
+          d.shin = more(d.shin, solid(t.parts, { lin, far: rough }));
+        } else d.trunk = more(d.trunk, solid(t.parts, { lin, far: rough }));
       return d;
     };
   let far = null;

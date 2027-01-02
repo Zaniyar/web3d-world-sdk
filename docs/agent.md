@@ -120,6 +120,8 @@ Three things are required, and the automatic test checks each of them:
 | **Multiplayer** | `createPresence()`, or `link.on('peers')` and your own figures | puts a second traveller in front of the first |
 | **Portal** | `presence.placePortal()`, or `link.portalSpot()` and `link.portal()` | walks through it |
 
+**Move people at human speed.** About 1.8 metres per second without a key held, and 4 to 6 with Shift. The SDK draws walking up to 2.4 metres per second and running above that, so a visitor who moves at 4 without Shift looks as if they were always running. Speed up and slow down over about half a second. The SDK turns the visitor's own figure smoothly when `dx` and `dz` change, so pass the direction as it is.
+
 **Tell us how the visitor moves.** Our server accepts 14 metres per second on foot, with a single jump now and then for a teleport. Faster positions are ignored, and the others then see the visitor standing still. If your world lets people cycle, drive or fly by its own means, add the way as the last value: `link.pose(x, y, z, dx, dz, 'bike')` up to 28 m/s, `'car'` up to 90, `'fly'` up to 320. On foot, leave it out. These are the outer limits for a person, not a speed to aim for. Vehicles that people share, boats included, need no such value, see "Vehicles, doors and other things people share": while someone sits, the server uses the place of the vehicle.
 
 Place the portal where a visitor sees it soon after arriving and can walk through it from both sides. The example looks for free ground 12 metres away with `isFree`. If it finds none, it puts the portal straight ahead, so look at the result once. One portal is enough, near the arrival point where the visitor lands.
@@ -148,6 +150,7 @@ The extras stand at the end of this page, after step 7. Read only those that fit
 | has its own characters or clothes, or shows the visitor from behind | "Your own figures for the others", "The visitor themselves", "Avatars that people bring along" |
 | should be livelier: jumping, games, a race | "Jump, duck and slap", "Games without code", "A race" |
 | has rain, lanterns, bags or other things to hold | "Things in the hand" |
+| has buttons of its own, such as fly, map, views or places | "Your own buttons in our menu" |
 | should feel good with a phone as the controller | "The phone as a controller". It also works without. |
 | changes with the time of day or the season | "Time of day and seasons" |
 | should open in a headset, and the creator wants it | "VR headsets (beta)" |
@@ -408,7 +411,7 @@ const presence = createPresence(link, { /* ... */ self: true });
 presence.update(dt, { x, y, z, dx, dz, show: !firstPerson });  // y: the ground under the feet, dx and dz: where the figure looks
 ```
 
-- It wears the figure, the avatar and the things from the passport, walks, sits in your shared vehicles, waves and does the moves of `createMoves()`. An uploaded avatar appears once it is approved, as it does for the others.
+- It wears the figure, the avatar and the things from the passport, walks, sits in your shared vehicles, waves and does the moves of `createMoves()`. An uploaded avatar appears once it is approved, as it does for the others. Realistic people from the passport come alive by themselves: they look at others, blink and have habits. You do nothing for it, unless you copied the SDK into your project: then copy `life.js` and `alive.js` too.
 - It is hidden when the camera is inside its head. `show: false` hides it at other times. In a world that is only seen through the visitor's own eyes, leave `self` out.
 - If your `y` already goes up and down with a jump of your own, pass `up: 0`.
 - With `person` your function is asked for the visitor too, with `self: true`. So they get the same character as they have for the others.
@@ -511,7 +514,7 @@ taxi.on((t, why) => { if (why === 'held') placeCar(t.where()); });
 - **Keep calling `link.pose()` and `presence.update()` as usual.** While someone sits, the server uses the place of the vehicle.
 - **Doors, lifts and lights** can carry a small state: `await gate.set({ open: true })`, read it from `gate.state` and draw it in `gate.on((t, why) => ...)`. A door is `type: 'door'` without seats, a bench is `type: 'seat'` with `seats: [{}, {}]`. For a lift, let one seat drive it, or compute it from `link.time()`. While someone drives, only the people inside can change the state.
 - **When the driver leaves or walks through the portal,** the vehicle stays where it is. After a lost connection the seat stays reserved for 30 seconds. An empty vehicle returns to its first place after 5 minutes; `home: 60` changes that to 60 seconds, `home: 0` switches it off.
-- **Limits:** 100 things per world and room, 60 seats per thing, 2 KB per description, 1 KB per state.
+- **Limits:** 100 things per world and room, 60 seats per thing, 2 KB per description, 1 KB per state. You may declare them all at once: our page passes the first 30 on immediately and then 15 a second, so 100 things are there after about five seconds.
 
 Shared vehicles have their own top speeds, a little below the limits of `link.pose()`. By `type`, in metres per second: `bike` 20, `horse` 20, `car` 75, `bus` 40, `truck` 40, `tram` 30, `train` 110, `boat` 35, `plane` 300, `helicopter` 100, `lift` 12, `other` 75. `seat` and `door` do not move.
 
@@ -641,6 +644,42 @@ const off = link.action('gate', {              // off() removes it again
 ```
 
 `reach` is in metres from the outside of the thing, 3 if you leave it out. A label has up to 12 letters. If you show a button with the id `use` yourself, it stays, and the SDK adds none for things with seats.
+
+### Your own buttons in our menu
+
+Does the world have buttons of its own, for flying, a map, views or places to jump to? Put them into our round menu in the bottom right corner. They then look the same in every world, and visitors also find them on their phone when it is the controller, and in the menu inside a headset.
+
+```js
+link.menu.add('fly', { label: { en: 'Fly', de: 'Fliegen', ku: 'Bifire' }, icon: 'plane', key: 'KeyF', on: () => flying, run: () => toggleFly() });
+link.menu.add('places', {
+  label: { en: 'Places', de: 'Orte' }, icon: 'pin',
+  list: [{ id: 'station', label: 'Station' }, { id: 'tower', label: 'Tower' }],
+  run: (id) => jumpTo(id)
+});
+const off = link.menu.add('sources', { label: 'Sources', icon: 'book', run: () => showSources() });   // off() removes it
+```
+
+| Part | What it does |
+|---|---|
+| `label` | Text, `{ en, de, ku }` or a function. Up to 24 letters, short words look best. |
+| `icon` | One of: `pin`, `map`, `compass`, `eye`, `camera`, `plane`, `car`, `bike`, `boat`, `train`, `walk`, `jump`, `home`, `building`, `door`, `tree`, `sun`, `moon`, `cloud`, `rain`, `snow`, `light`, `music`, `sound`, `book`, `info`, `star`, `heart`, `flag`, `play`, `pause`, `reset`, `search`, `settings`, `layers`, `person`, `people`, `gift`, `store`, `tool`, `fire`, `water`, `clock`, `games`, `dice`, `museum`, `kite`, `rings`, `dot`. |
+| `svg` | Your own drawing instead: lines in a field of 24 by 24, such as `<path d="M4 12h16"/>`. We take `path`, `circle`, `ellipse`, `rect`, `line`, `polyline` and `polygon`, up to 2000 characters, and draw them in our own colour and line width. `transform` and groups are ignored. |
+| `run` | What happens. |
+| `key` | The key that does the same, such as `KeyF`. Visitors see it as a hint. Without `run`, the SDK presses it. |
+| `on` | `() => true` or `false` for a switch. The button lights up while it is on. |
+| `can` | `() => false` hides the button while it makes no sense, for example while driving. |
+| `list` | A choice of up to 48 entries with `id` and `label`, or a function that returns one. Entries may have `icon`, `on` and `run`, too. |
+| `stay` | `true` keeps the menu open afterwards, `false` closes it. Left out, it stays open for switches and closes for everything else. |
+
+Up to 24 buttons. The SDK asks `on`, `can` and the functions about four times a second, so let them only look something up. After a change that should show at once, call `link.menu.tell()`.
+
+**Hide your own buttons once the menu has them**, but keep them for visitors who open the world on its own address. There `connect()` never resolves. If you load a copy of the SDK, an older one has no menu yet:
+
+```js
+if (link.menu) { addToMenu(link); document.body.classList.add('in-web3d'); }   // .in-web3d .my-bar { display: none }
+```
+
+Do not add a slider for the time of day: that is what the rings are for, see "Time of day and seasons". The browser does not count a choice in our menu as a click in your page. So `run` cannot open a new tab, go to full screen or lock the mouse. Show a panel with a link or a button instead.
 
 ### VR headsets (beta)
 

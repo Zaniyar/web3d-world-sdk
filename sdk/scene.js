@@ -6,8 +6,8 @@ import { Cast } from './cast.js';
 import { createPassages } from './passage.js';
 import { lookFor, puppet, Rack } from './avatar.js';
 import { describeFigure, dress, partOf } from './figure.js';
-import { carrier, fit, gripAt, lift, over } from './hands.js';
-import { BODY, FAR, joints, model, ring } from './models.js';
+import { bendArms, carrier, fit, gripAt, lift, over } from './hands.js';
+import { BODY, FAR, joints, model, ring, waving } from './models.js';
 
 /**
  * @param opts.THREE     the world's Three.js
@@ -148,7 +148,8 @@ export function createPresence(
   };
   function bring(f, q) {
     const x = avatars ? rack.of(q) : null;
-    if (f.doll && f.doll.of !== x) undress(f);
+    const s = x && rack.life(q, x);
+    if (f.doll && (f.doll.of !== x || (s && !f.doll.tick))) undress(f);
     if (!x || f.doll) return;
     let l = looks.get(x);
     if (!l) looks.set(x, (l = lookFor(THREE, x.d, x.bitmap)));
@@ -156,10 +157,37 @@ export function createPresence(
       cloth = white();
     cloth.vertexColors = true;
     cloth.side = THREE.DoubleSide;
-    f.doll = puppet(THREE, l, white(), cloth);
+    if (s) {
+      const { body, moves } = (s.made ??= {
+        body: s.kit.bodyOf(THREE, s.life, s.bitmap),
+        moves: s.kit.readMoves(THREE, s.moves)
+      });
+      f.doll = s.kit.being(THREE, { body, moves, who: s.who, d: x.d, material: white(), cloth });
+    } else f.doll = puppet(THREE, l, white(), cloth);
     f.doll.of = x;
     f.doll.show = 1;
     f.g.add(f.doll.object);
+  }
+  // Where someone alive looks: at whoever is close and in front of them, else the way they face.
+  const gaze = new THREE.Vector3();
+  function gazeOf(q, all, cam) {
+    let best = 7 * S;
+    const [ax, az] = q.ahead ?? [q.dx, q.dz];
+    gaze.set(q.x + ax * 8 * S, q.y + 1.5 * S, q.z + az * 8 * S);
+    const see = (x, y, z, far) => {
+      const dx = x - q.x,
+        dz = z - q.z,
+        d = Math.hypot(dx, dz);
+      if (d > 0.35 * S && d < far && (dx * q.dx + dz * q.dz) / d > -0.15) {
+        best = d;
+        gaze.set(x, y, z);
+        return true;
+      }
+      return false;
+    };
+    for (const o of all) if (o !== q && o.out < 0.5) see(o.x, o.y + (o.sit ? 1 : 1.58) * S, o.z, best);
+    if (!cast.self || (q.self && best === 7 * S)) see(cam.x, cam.y, cam.z, best);
+    return gaze;
   }
   const things = carrier({ THREE, basic }),
     own = { bag: new Map(), left: null, right: null },
@@ -270,6 +298,7 @@ export function createPresence(
       for (const [x, l] of looks)
         if (x.gone) {
           l.dispose();
+          x.soul?.made?.body.dispose();
           looks.delete(x);
         }
       let double = false;
@@ -280,10 +309,10 @@ export function createPresence(
           f = null;
         }
         if (!f) people.set(q, (f = figure(q)));
-        const hop = q.sit ? 0 : (now < q.wave ? Math.abs(Math.sin(now / 220)) * 0.06 * S : 0) + q.move.up * S,
+        const hop = q.sit ? 0 : q.move.up * S,
           d = Math.hypot(q.x - cam.x, q.z - cam.z) / S;
         f.g.position.set(q.x, q.y + hop, q.z);
-        f.g.rotation.set(0, Math.atan2(q.dx, q.dz), q.sit ? 0 : q.move.sway);
+        f.g.rotation.set(0, Math.atan2(q.dx, q.dz), q.sit ? 0 : q.move.sway + (q.lean ?? 0));
         f.g.visible = Math.hypot(q.x - me.x, q.z - me.z) < 1500 * S;
         if (q.out >= 1 || cast.inside(q, cam)) f.g.visible = false;
         if (f.show !== q.show) {
@@ -347,12 +376,39 @@ export function createPresence(
             phase: q.phase,
             sit: q.sit,
             wave: now < q.wave ? now / 1000 : 0,
+            hi: waving(q.wave, now),
             w: q.move.w,
             th: q.move.th,
             down: q.move.low
           });
           for (const h of hs) lift(js, h);
-          if (f.doll) f.doll.object.geometry = things.avatar(f.doll.shape.geometry, body, hs, f.doll.shape.position);
+          const alive = f.doll?.tick && f.doll;
+          if (alive)
+            alive.tick(
+              dt,
+              {
+                id: q.id,
+                time: pt,
+                js: bendArms(js, hs),
+                walk: q.walk,
+                pace: q.pace,
+                back: q.back,
+                spin: q.spin,
+                sit: q.sit,
+                wave: now < q.wave,
+                slap: q.move.w,
+                hit: q.move.sway,
+                up: q.move.up,
+                low: q.move.low,
+                hands: hs.filter((h) => h.side && h.up > 0.3).map((h) => h.side),
+                talk: q.talks,
+                unit: S,
+                skip: d > 20
+              },
+              gazeOf(q, all, cam)
+            );
+          else if (f.doll)
+            f.doll.object.geometry = things.avatar(f.doll.shape.geometry, body, hs, f.doll.shape.position);
           else if (f.near.visible)
             for (const [side, i] of [
               ['left', 3],
@@ -361,18 +417,21 @@ export function createPresence(
               const c = f.code && closet.get(f.code),
                 g = c ? partOf(c.g, 'arm', i) : parts.arm,
                 h = hs.find((h) => h.side === side);
-              f.near.children[i].geometry = h ? things.arm(g, h) : g;
+              f.near.children[i].geometry = h ? things.arm(g, h) : things.easy(g, js[i][6]);
             }
           things.equip(bagOf(f), hs, q.hue, q.show, (h) =>
-            custom?.hands?.[h.side] ? { on: custom.hands[h.side], m: null } : { on: f.g, m: gripAt(js, h, body) }
+            custom?.hands?.[h.side]
+              ? { on: custom.hands[h.side], m: null }
+              : { on: f.g, m: alive ? alive.grip(gripAt(js, h, body), h.side) : gripAt(js, h, body) }
           );
-          if (f.doll) f.doll.pose(js);
-          else
-            f.near.children.forEach((o, i) => {
-              const [, x, y, z, a, b] = js[i];
-              o.position.set(x, y, z);
-              o.rotation.set(a, 0, b);
-            });
+          if (!alive)
+            if (f.doll) f.doll.pose(js);
+            else
+              f.near.children.forEach((o, i) => {
+                const [, x, y, z, a, b] = js[i];
+                o.position.set(x, y, z);
+                o.rotation.set(a, 0, b);
+              });
         } else if (bagOf(f).size) things.equip(bagOf(f), [], 0, 1, null);
         if (q.self) {
           double = f.g.visible;
@@ -513,7 +572,10 @@ export function createPresence(
       for (const f of people.values()) drop(f);
       things.strip(own.bag);
       things.dispose();
-      for (const l of looks.values()) l.dispose();
+      for (const [x, l] of looks) {
+        l.dispose();
+        x.soul?.made?.body.dispose();
+      }
       rack.dispose();
       for (const f of [...rides.values(), ...bits.values(), door, gate]) if (f) free(f.g, f.m);
       for (const g of trash) g.dispose();

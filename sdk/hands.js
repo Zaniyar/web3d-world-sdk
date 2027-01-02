@@ -21,7 +21,7 @@
 //   without  'float' (it hovers next to people who have no arm for it) or 'away' (they do not get one)
 //   shape    optional, a shape the SDK draws by itself: 'umbrella'
 import { joints } from './models.js';
-import { posture, turned } from './avatar.js';
+import { armOf, crooked, KIT, posture, turned } from './avatar.js';
 import { solid } from './solid.js';
 
 const POSES = { up: [-0.2, 0.02, 1.55], front: [-0.35, 0.05, 1.1], down: [0, 0.12, 0] },
@@ -253,42 +253,7 @@ export const UMBRELLA = readHeld({
 });
 
 // ---- The body. Our figures have no elbow, so the lower half of the arm is bent here, in the mesh. The same works for avatars people brought along.
-const KIT = { hand: [0, -0.655, 0.04], elbow: [0, -0.3, 0], tall: TALL },
-  arms = new WeakMap();
-/** An arm hanging from its shoulder: where the elbow and the middle of the fist are, from the shoulder in metres. null: this avatar has none to hold with. */
-export function armOf(d, side) {
-  if (!d) return KIT;
-  let a = arms.get(d);
-  if (!a) arms.set(d, (a = {}));
-  if (side in a) return a[side];
-  const j = side === 'left' ? 3 : 6,
-    o = d.at[j],
-    own = [];
-  a[side] = null;
-  for (let i = 0; i < d.n; i++) {
-    const s = d.skin,
-      w = (s[i * 4] === j ? s[i * 4 + 2] : 0) + (s[i * 4 + 1] === j ? s[i * 4 + 3] : 0);
-    if (w > 128) own.push([0, 1, 2].map((c) => (d.position[i * 4 + c] / 32767) * 2.6 - o[c]));
-  }
-  if (own.length < 12) return null;
-  const low = Math.min(...own.map((p) => p[1])),
-    len = -low;
-  if (len < 0.18 * d.tall || Math.max(...own.map((p) => Math.abs(p[0]))) > len) return null; // a stump, or it does not hang
-  const mark = d.marks[side === 'left' ? 'handL' : 'handR'],
-    w = mark && mark.map((v, i) => v - o[i]);
-  let hand;
-  if (w && w[1] < -0.3 * len) {
-    const u = unit(w);
-    hand = w.map((v, i) => v + u[i] * 0.045 * d.tall);
-    if (hand[1] < low) hand = null;
-  } // the mark is the wrist, the fist sits a little further on
-  if (!hand) {
-    const tip = own.filter((p) => p[1] < low * 0.8),
-      mid = (c) => tip.reduce((s, p) => s + p[c], 0) / tip.length;
-    hand = [mid(0), low * 0.88, mid(2)];
-  }
-  return (a[side] = { hand, elbow: hand.map((v) => v * 0.46), tall: d.tall });
-}
+export { armOf };
 /** Bends a point of the arm at the elbow, by so much. */
 function folded([x, y, z], arm, by) {
   const [, ey, ez] = arm.elbow,
@@ -318,6 +283,20 @@ export function bentArm(d, h) {
     return { tri, shade: d.shade };
   });
 }
+/** The arm of our own figure with its elbow and wrist as in joints(). Rounded a little, so that a few shapes serve everyone. */
+export function easyArm(d, e) {
+  if (!e) return d;
+  const key = elbowKey(e);
+  let m = bends.get(d.shade ?? d.tri);
+  if (!m) bends.set(d.shade ?? d.tri, (m = {}));
+  return (m[key] ??= { tri: crooked(d.tri, unkey(key)), shade: d.shade });
+}
+const FINE = { x: 10, z: 12, y: 4, hx: 5, hz: 8, hy: 4 },
+  elbowKey = (e) =>
+    Object.keys(FINE)
+      .map((k) => Math.round(e[k] * FINE[k]))
+      .join(),
+  unkey = (key) => Object.fromEntries(key.split(',').map((v, i) => [Object.keys(FINE)[i], v / Object.values(FINE)[i]]));
 /** The corners of an avatar with that arm bent, int16 x4 as in the file, or null if nothing changes. from: other positions of the same corners, such as those under a cap. */
 export function bentAvatar(d, h, from = d.position) {
   const n = stepOf(h),
@@ -349,8 +328,16 @@ export function lift(js, h) {
     k = stepOf(h) / STEPS,
     j = js[i];
   if (h.held.pose === 'down') return js;
+  if (j[6]) j[6] = k < 1 ? Object.fromEntries(Object.entries(j[6]).map(([n, v]) => [n, v * (1 - k)])) : null;
   j[4] = mix(j[4], a, k);
   j[5] = mix(j[5], b * s, k);
+  return js;
+}
+
+/** For bodies with a real elbow, see life.js: the same pose, with the bend written into the list of joints(). */
+export function bendArms(js, hs) {
+  for (const h of hs)
+    if (h.side && angle(h)) js[h.side === 'left' ? 3 : 6][6] = { x: -angle(h), y: 0, z: 0, hx: 0, hy: 0, hz: 0 };
   return js;
 }
 
@@ -487,6 +474,8 @@ export function carrier({ THREE, basic }) {
         b = bentArm(d, h);
       return b === d ? source : variant(source, h.held.pose + stepOf(h), () => b.tri);
     },
+    easy: (source, e) =>
+      e ? variant(source, elbowKey(e), () => crooked(source.attributes.position.array, unkey(elbowKey(e)))) : source,
     avatar: (source, d, hs, from) => {
       const p = bentBoth(d, hs, from);
       return p !== from

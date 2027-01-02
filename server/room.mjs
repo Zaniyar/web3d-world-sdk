@@ -675,7 +675,7 @@ export class Room {
  *  A piece looks as it is, logo included. A creator can keep clothes plain (connect.shops: 'plain'): then it is drawn without lettering (look), and how it really
  *  looks (full) is for whoever taps the person. With connect.shops: false only the clothing is left and nothing about a shop.
  *  only: the creator lets it be seen in their own world and nowhere else. */
-const bare = (look) => (idOf(look) ? look : plainLook(look)); // a thing that describes itself carries no advertising
+const bare = (look, shop) => (!idOf(look) ? plainLook(look) : shop ? undefined : look); // things everybody can have carry no advertising. A shop's own model may have its name painted on, and that cannot be taken off, so it is not drawn here.
 export const worn = (s, seenIn, shops) => {
   const out = Object.entries({ ...(s.bare ? null : s.out), ...s.wears })
     .filter(([, p]) => !p.only || (p.only === s.world && p.only === seenIn))
@@ -684,14 +684,14 @@ export const worn = (s, seenIn, shops) => {
       !look
         ? { id, name, by, world }
         : shops === false
-          ? { look: bare(look) }
+          ? { look: bare(look, shop) }
           : {
               id,
               name,
               by,
               world,
-              look: shops === 'plain' ? bare(look) : look,
-              ...(shops === 'plain' && !idOf(look) && { full: look }),
+              look: shops === 'plain' ? bare(look, shop) : look,
+              ...(shops === 'plain' && (shop || !idOf(look)) && { full: look }),
               shop,
               item,
               how

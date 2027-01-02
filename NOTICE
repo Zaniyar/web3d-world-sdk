@@ -16,6 +16,9 @@ Installed by npm, not included here
 Optional service, not included
   LiveKit Server (voice)               Apache License 2.0, https://livekit.io
 
+Part of the SDK
+  Step curves in sdk/models.js         averaged from Microsoft Rocketbox, MIT, https://github.com/microsoft/Microsoft-Rocketbox
+
 Shown in the pictures in docs/media, not included as files
   Earth textures                       Solar System Scope, CC BY 4.0, https://www.solarsystemscope.com/textures/ (altered)
   People in the old town               Microsoft Rocketbox, MIT, https://github.com/microsoft/Microsoft-Rocketbox

@@ -5,6 +5,7 @@
 // and the world keeps playing unchanged.
 import { bearingOf, dirOf, distance, toGeo, toLocal } from './geo.js';
 import { Clock, sharedRandom } from './clock.js';
+import { Menu } from './menu.js';
 import { Pad } from './pad.js';
 import { Thing } from './thing.js';
 export { bearingOf, dirOf, distance, toGeo, toLocal };
@@ -75,6 +76,7 @@ class Link {
     });
     port.onmessage = (e) => this.hear(e.data);
     this.pad = new Pad(this); // the visitor's phone as a controller, see pad.js
+    this.menu = new Menu(this); // your own buttons in our round menu, see menu.js
   }
   /** Our ring menu covers this much of the bottom right corner, in pixels, 0 while there is none. Also in CSS as --web3d-corner-w and --web3d-corner-h: keep your own buttons out of it. */
   setCorner(w, h) {
@@ -273,6 +275,10 @@ class Link {
     }
     if (m.type === 'pad') {
       this.pad.take(m);
+      return;
+    }
+    if (m.type === 'menu') {
+      this.menu.take(m);
       return;
     }
     if (m.type === 'offer') this.pad.actions.offer = m.id ? { world: m.world, id: m.id } : null; // someone next door would take you along

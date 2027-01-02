@@ -5,7 +5,7 @@
 // nothing is loaded from the other world, and the world decides with "visitors" how much of it appears.
 import { covers } from './area.js';
 import { dirOf } from './geo.js';
-import { seatAt, sizeOf, STAR } from './models.js';
+import { gaitAt, seatAt, sizeOf, STAR, strideOf } from './models.js';
 import { outfit } from './figure.js';
 import { brought, busyArm } from './hands.js';
 import { idOf, readItem } from './item.js';
@@ -100,7 +100,7 @@ export class Cast {
       [
         'talk',
         (m) => {
-          const on = new Set(m.ids);
+          const on = (this.talking = new Set(m.ids));
           for (const [id, q] of this.people) {
             q.talks = on.has(id);
             q.tag.style.boxShadow = on.has(id) ? '0 0 0 2px #8ff3e4, 0 0 16px #8ff3e4' : 'none';
@@ -589,11 +589,10 @@ export class Cast {
       body: q.body?.id === body?.id ? q.body : body,
       out: me.show === false ? 1 : 0,
       wave: link.waved ?? 0,
+      talks: !!this.talking?.has(id),
       x: me.x,
       y,
       z: me.z,
-      dx: dx / l,
-      dz: dz / l,
       sit: null,
       move: { ...moveOf(link.moves?.me ?? {}, now), ...(Number.isFinite(me.up) && { up: me.up }) },
       held: [
@@ -608,11 +607,14 @@ export class Cast {
         v = i < 0 ? null : t.where(now);
       if (v && id) {
         this.seat(q, t, i, v);
-        q.pace = q.walk = 0;
+        q.face = undefined;
+        q.lean = q.pace = q.walk = 0;
         q.phase += dt * Math.min(9, v.speed * 1.6);
         return;
       }
     }
+    if (sat || far > 5) q.face = undefined;
+    this.veer(q, dx / l, dz / l, dt);
     if (dt > 0) this.stride(q, sat || far > 5 ? 0 : far, back, dt);
   }
   /** Puts someone on a seat of a vehicle that is at w. */
@@ -626,18 +628,43 @@ export class Cast {
     q.dx = w.dx;
     q.dz = w.dz;
   }
+  /** Nobody turns on the spot in an instant: the body comes round within about a third of a second, however fast the keys are, and leans into it while walking. */
+  veer(q, dx, dz, dt) {
+    const go = Math.atan2(dx, dz);
+    q.ahead = [dx, dz];
+    if (q.face === undefined || dt > 0.5) {
+      q.face = go;
+      q.rate = 0;
+    }
+    for (let n = Math.max(1, Math.ceil(dt / 0.01)), h = dt / n; n--; ) {
+      const off = Math.atan2(Math.sin(go - q.face), Math.cos(go - q.face));
+      q.rate += (off * 130 - q.rate * 21) * h;
+      q.face += q.rate * h;
+    }
+    q.dx = Math.sin(q.face);
+    q.dz = Math.cos(q.face);
+  }
   /** How fast the legs go for so many metres in this frame. */
   stride(q, far, back, dt) {
+    const face = Math.atan2(q.dx, q.dz),
+      spin =
+        dt > 0 && q.was !== undefined
+          ? Math.max(-9, Math.min(9, Math.atan2(Math.sin(face - q.was), Math.cos(face - q.was)) / dt))
+          : 0;
+    if (dt > 0) {
+      q.was = face;
+      q.spin = mix(q.spin ?? 0, spin, 1 - Math.exp(-dt * 12));
+    }
+    q.back = back;
     q.pace = mix(q.pace, dt > 0 ? far / dt : 0, 1 - Math.exp(-dt * 6));
-    q.walk =
-      q.mode === 'walk' || q.mode === 'stand' || !q.mode
-        ? q.pace < 0.12
-          ? 0
-          : q.pace < 2.4
-            ? Math.min(1, q.pace / 1.1)
-            : 1 + Math.min(1, (q.pace - 2.4) / 3)
-        : 0;
-    q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / (0.9 + 0.5 * Math.min(4, q.pace))) * dt;
+    q.walk = q.mode === 'walk' || q.mode === 'stand' || !q.mode ? gaitAt(q.pace) : 0;
+    q.phase += (back ? -1 : 1) * Math.min(14, (q.pace * 2 * Math.PI) / strideOf(q.pace)) * dt; // on the spot, small steps carry the turn
+    const turn_ = q.pace < 0.5 && !q.sit ? Math.min(0.5, Math.abs(q.spin) * 0.16) : 0;
+    if (turn_ > q.walk) {
+      q.walk = turn_;
+      q.phase += Math.min(9, 4 + Math.abs(q.spin)) * dt;
+    }
+    q.lean = q.sit ? 0 : -Math.max(-0.13, Math.min(0.13, q.spin * Math.min(5, q.pace) * 0.008));
   }
 
   /** Whoever walks through an open passage leaves for the other world. Someone who just came out has to step away first. */
@@ -746,7 +773,7 @@ export class Cast {
       if (w) {
         this.seat(q, t, i, w);
         q.bearing = q.turn;
-        q.pace = 0;
+        q.pace = q.lean = 0;
         q.phase += dt * Math.min(9, w.speed * 1.6);
         continue;
       }

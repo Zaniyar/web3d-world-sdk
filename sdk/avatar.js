@@ -9,6 +9,7 @@
 import { shelf, solid } from './solid.js';
 import { joints } from './models.js';
 import { piece } from './figure.js';
+import { above, drape, hull, settle, widen } from './drape.js';
 
 export const MOST = { bytes: 1000000, corners: 30000, triangles: 20000, picture: 1024, near: 12, far: 45 };
 /** The joints in the order in which joints() in models.js names them. L is the left side of the figure, +x. */
@@ -18,6 +19,8 @@ export const MARKS = ['head', 'handL', 'handR', 'footL', 'footR'];
 export const REACH = 2.6;
 const HIP = 0.92,
   TYPES = { 'image/webp': 1, 'image/png': 1 };
+/** What the graphics card moves: the seven joints, and in each arm a forearm and a hand, which are found on the mesh itself. */
+export const BONES = 11;
 const no = (why) => {
   throw Object.assign(new Error('avatar: ' + why), { code: 'bad_avatar', why });
 };
@@ -194,6 +197,132 @@ export function posture(d, js) {
   return out;
 }
 
+// ---- Elbows and wrists. The file knows one joint per arm, so the places are measured on the hanging arm.
+const TALL = 1.77,
+  soft = (x) => {
+    const k = Math.max(0, Math.min(1, x));
+    return k * k * (3 - 2 * k);
+  },
+  arms = new WeakMap();
+/** The arm of our own figure: elbow and middle of the fist, from the shoulder in metres. */
+export const KIT = { hand: [0, -0.655, 0.04], elbow: [0, -0.3, 0], tall: TALL };
+/** An arm hanging from its shoulder: where the elbow and the middle of the fist are, from the shoulder in metres. null: this avatar has none to hold with. */
+export function armOf(d, side) {
+  if (!d || d.kit) return KIT;
+  let a = arms.get(d);
+  if (!a) arms.set(d, (a = {}));
+  if (side in a) return a[side];
+  const j = side === 'left' ? 3 : 6,
+    o = d.at[j],
+    own = [];
+  a[side] = null;
+  for (let i = 0; i < d.n; i++) {
+    const s = d.skin,
+      w = (s[i * 4] === j ? s[i * 4 + 2] : 0) + (s[i * 4 + 1] === j ? s[i * 4 + 3] : 0);
+    if (w > 128) own.push([0, 1, 2].map((c) => (d.position[i * 4 + c] / 32767) * REACH - o[c]));
+  }
+  if (own.length < 12) return null;
+  const low = own.reduce((m, p) => Math.min(m, p[1]), 0),
+    len = -low;
+  if (len < 0.18 * d.tall || own.some((p) => Math.abs(p[0]) > len)) return null; // a stump, or it does not hang
+  const mark = d.marks[side === 'left' ? 'handL' : 'handR'],
+    w = mark && mark.map((v, i) => v - o[i]);
+  let hand;
+  if (w && w[1] < -0.3 * len) {
+    const l = Math.hypot(...w);
+    hand = w.map((v) => v + (v / l) * 0.045 * d.tall);
+    if (hand[1] < low) hand = null;
+  } // the mark is the wrist, the fist sits a little further on
+  if (!hand) {
+    const tip = own.filter((p) => p[1] < low * 0.8),
+      mid = (c) => tip.reduce((s, p) => s + p[c], 0) / tip.length;
+    hand = [mid(0), low * 0.88, mid(2)];
+  }
+  return (a[side] = { hand, elbow: hand.map((v) => v * 0.46), tall: d.tall });
+}
+/** How much a point at this height of the hanging arm belongs to the forearm and, of that, to the hand. */
+export const below = (y, arm) => {
+  const len = -arm.hand[1],
+    at = (c, r) => soft((-c * len + r * len - y) / (2 * r * len));
+  return [at(0.46, 0.13), at(0.86, 0.06)];
+};
+/** Joints and weights for the graphics card, uint8 x4 as in the file, with forearms and hands: 7 and 8 on the left, 9 and 10 on the right. */
+export function bonesOf(d) {
+  if (d.bones) return d.bones;
+  const out = (d.bones = d.skin.slice()),
+    put = (i, a, b, w) => {
+      const v = Math.round(w * 255);
+      out.set([a, b, 255 - v, v], i * 4);
+    };
+  for (const [side, j, f] of [
+    ['left', 3, 7],
+    ['right', 6, 9]
+  ]) {
+    const arm = armOf(d, side);
+    if (!arm) continue;
+    for (let i = 0; i < d.n; i++) {
+      const s = d.skin.subarray(i * 4, i * 4 + 4),
+        a = s[0] === j ? 0 : s[1] === j ? 1 : -1;
+      if (a < 0 || !s[2 + a]) continue;
+      const [e, h] = below((d.position[i * 4 + 1] / 32767) * REACH - d.at[j][1], arm);
+      if (!e) continue;
+      if (s[2 + a] > 240 || s[0] === s[1]) {
+        if (h) put(i, f, f + 1, h);
+        else put(i, j, f, e);
+      } else if (e > 0.5) out[i * 4 + a] = h > 0.5 ? f + 1 : f;
+    }
+  }
+  return out;
+}
+const mul3 = (a, b) => {
+    const o = [];
+    for (let c = 0; c < 3; c++)
+      for (let r = 0; r < 3; r++) o.push(a[r] * b[c * 3] + a[r + 3] * b[c * 3 + 1] + a[r + 6] * b[c * 3 + 2]);
+    return o;
+  },
+  on3 = (m, p) => [0, 1, 2].map((r) => m[r] * p[0] + m[r + 3] * p[1] + m[r + 6] * p[2]);
+const euler = (x, y, z) => {
+  const a = Math.cos(x),
+    b = Math.sin(x),
+    c = Math.cos(y),
+    d = Math.sin(y),
+    e = Math.cos(z),
+    f = Math.sin(z);
+  return mul3([a * 0 + 1, 0, 0, 0, a, b, 0, -b, a], mul3([e, f, 0, -f, e, 0, 0, 0, 1], [c, 0, -d, 0, 1, 0, d, 0, c]));
+}; // about its own axis first, then z, then x
+/** Forearm and hand as [turn (3x3, column-major), shift], for points measured from the shoulder of the hanging arm, before the arm itself turns. */
+export function crook(arm, e) {
+  if (!e) return null;
+  const wrist = arm.hand.map((v) => v * 0.86),
+    R = euler(e.x, e.y, e.z),
+    H = mul3(R, euler(e.hx, e.hy, e.hz)),
+    p = on3(R, arm.elbow),
+    fore = [R, arm.elbow.map((v, i) => v - p[i])],
+    w = on3(R, wrist).map((v, i) => v + fore[1][i]),
+    q = on3(H, wrist);
+  return [fore, [H, w.map((v, i) => v - q[i])]];
+}
+/** The corners of an arm in our own parts, bent at elbow and wrist. */
+export function crooked(tri, e, arm = KIT) {
+  const [f, h] = crook(arm, e),
+    out = new Float32Array(tri.length);
+  for (let i = 0; i < tri.length; i += 3) {
+    const p = [tri[i], tri[i + 1], tri[i + 2]],
+      [u, v] = below(p[1], arm);
+    if (!u) {
+      out.set(p, i);
+      continue;
+    }
+    const a = on3(f[0], p),
+      b = on3(h[0], p);
+    for (let k = 0; k < 3; k++) {
+      const low = (a[k] + f[1][k]) * (1 - v) + (b[k] + h[1][k]) * v;
+      out[i + k] = p[k] * (1 - u) + low * u;
+    }
+  }
+  return out;
+}
+
 /** Where a cap sits on this head, and the corners of the avatar with the hair tucked in under it: { at, size, position }, or null if there is no head to find.
  *  Heads and hair come in every size, so it is measured on the mesh itself: in thin slices, from the outermost point on each side. Counting points instead would let
  *  dense hair at the back outweigh a forehead made of a few triangles. The middle slice decides, so a loose strand does not. */
@@ -352,6 +481,62 @@ export function fitOf(d, place, side = 'left') {
     deep = limit((((front - back) / 2) * 1.08) / o[2]);
   return (all[key] = { joint: 0, at: [cx, hips, (front + back) / 2], from: [0, HIPS, o[3]], size: [wide, tall, deep] });
 }
+/** The trunk from the chest to the head as plain triangles, for what hangs around the neck. */
+function bust(d) {
+  if (d.bust) return d.bust;
+  const u = REACH / 32767,
+    p = d.position,
+    s = d.at[3][1],
+    head = d.marks.head?.[1] ?? d.tall * 0.865,
+    low = s - 0.3 * d.tall,
+    high = head,
+    tri = [],
+    on = (i) => (d.skin[i * 4] ? 0 : d.skin[i * 4 + 2]) + (d.skin[i * 4 + 1] ? 0 : d.skin[i * 4 + 3]) > 60;
+  for (let i = 0; i < d.index.length; i += 3) {
+    const c = [d.index[i], d.index[i + 1], d.index[i + 2]],
+      ys = c.map((j) => p[j * 4 + 1] * u);
+    if (Math.max(...ys) < low || Math.max(...ys) > high || /* chin and jaw are not the neck */ !c.some(on)) continue;
+    for (const j of c) tri.push(p[j * 4] * u, p[j * 4 + 1] * u, p[j * 4 + 2] * u);
+  }
+  return (d.bust = {
+    tri: new Float32Array(tri),
+    x: d.at[0][0],
+    z: d.marks.head?.[2] ?? d.at[3][2],
+    shoulders: s,
+    head
+  });
+}
+/** The head as plain triangles, with its hair, for what is worn in the face and on the hair. null without a head. */
+function skull(d) {
+  if (d.skull !== undefined) return d.skull;
+  const c = crown(d);
+  if (!c) return (d.skull = null);
+  const u = REACH / 32767,
+    p = d.position,
+    base = d.marks.head?.[1] ?? d.tall * 0.865,
+    tri = [],
+    on = (i) => (d.skin[i * 4] ? 0 : d.skin[i * 4 + 2]) + (d.skin[i * 4 + 1] ? 0 : d.skin[i * 4 + 3]) > 127;
+  for (let i = 0; i < d.index.length; i += 3) {
+    const t = [d.index[i], d.index[i + 1], d.index[i + 2]];
+    if (t.every(on) && t.some((j) => p[j * 4 + 1] * u > base - 0.02))
+      for (const j of t) tri.push(p[j * 4] * u, p[j * 4 + 1] * u, p[j * 4 + 2] * u);
+  }
+  return (d.skull = { cast: hull(tri), x: c.at[0], z: c.at[2], mid: c.at[2], base, top: base + c.size[1] * 0.222 });
+}
+/** Foot and shin as plain triangles. */
+function shank(d, j) {
+  const all = (d.shanks ??= {});
+  if (all[j]) return all[j];
+  const u = REACH / 32767,
+    p = d.position,
+    on = (i) => (d.skin[i * 4] === j ? d.skin[i * 4 + 2] : 0) + (d.skin[i * 4 + 1] === j ? d.skin[i * 4 + 3] : 0) > 127,
+    tri = [];
+  for (let i = 0; i < d.index.length; i += 3) {
+    const t = [d.index[i], d.index[i + 1], d.index[i + 2]];
+    if (t.every(on)) for (const k of t) tri.push(p[k * 4] * u, p[k * 4 + 1] * u, p[k * 4 + 2] * u);
+  }
+  return (all[j] = tri);
+}
 /** Everything worn on this body, in the coordinates of the standing avatar: [{ joint, tri, shade }]. cap: a code for the head, things: codes of described things. Kept with the avatar. */
 export function wornOf(d, cap, things = [], lin = false) {
   if (!cap && !things.length) return [];
@@ -364,6 +549,21 @@ export function wornOf(d, cap, things = [], lin = false) {
   for (const code of things) {
     const t = shelf.get(code.slice(6));
     if (!t?.parts || t.held) continue;
+    if (t.place === 'neck') {
+      const s = drape(t.parts, bust(d), lin);
+      if (s) {
+        out.push({ joint: 0, hangs: true, ...s });
+        continue;
+      }
+    }
+    if (t.place === 'face') {
+      const h = skull(d),
+        s = h && settle(t.parts, h, lin);
+      if (s) {
+        out.push({ joint: 0, ...s });
+        continue;
+      }
+    }
     for (const side of t.place === 'feet' ? ['left', 'right'] : ['left']) {
       const f = fitOf(d, t.place, side);
       if (!f) continue;
@@ -373,6 +573,13 @@ export function wornOf(d, cap, things = [], lin = false) {
         const k = i % 3;
         tri[i] = f.at[k] + (s.tri[i] - f.from[k]) * f.size[k];
       }
+      if (t.place === 'head' && !t.covers.includes('hair')) {
+        const h = skull(d),
+          less = h ? above(tri, h) : 0;
+        for (let i = 1; i < tri.length; i += 3) tri[i] -= less;
+      }
+      if (t.place === 'feet')
+        widen(tri, shank(d, f.joint), [f.at[0] - f.from[0] * f.size[0], f.at[2] - f.from[2] * f.size[2]], f.size[1]);
       out.push({ joint: f.joint, tri, shade: s.shade });
     }
   }
@@ -390,11 +597,12 @@ export function lookFor(THREE, d, bitmap) {
     n = d.n,
     wide = new Uint8Array(n * 4),
     much = new Uint8Array(n * 4),
-    pos = new Float32Array(n * 3);
+    pos = new Float32Array(n * 3),
+    bones = bonesOf(d);
   for (let i = 0; i < n; i++) {
     for (let c = 0; c < 3; c++) pos[i * 3 + c] = (d.position[i * 4 + c] / 32767) * REACH;
-    wide.set([d.skin[i * 4], d.skin[i * 4 + 1]], i * 4);
-    much.set([d.skin[i * 4 + 2], d.skin[i * 4 + 3]], i * 4);
+    wide.set([bones[i * 4], bones[i * 4 + 1]], i * 4);
+    much.set([bones[i * 4 + 2], bones[i * 4 + 3]], i * 4);
   }
   g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   g.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(d.uv), 2, true));
@@ -446,17 +654,17 @@ export function puppet(THREE, look, material, cloth = null) {
   material.side = THREE.DoubleSide;
   material.needsUpdate = true;
   const object = new THREE.SkinnedMesh(look.geometry, material),
-    bones = look.d.at.map(([x, y, z]) => {
+    bones = Array.from({ length: BONES }, () => {
       const b = new THREE.Bone();
-      b.position.set(x, y, z);
-      b.rotation.order = 'XYZ';
+      b.matrixAutoUpdate = false;
       object.add(b);
       return b;
-    });
+    }),
+    M = new Float32Array(16 * BONES);
   object.bind(
     new THREE.Skeleton(
       bones,
-      look.d.at.map(([x, y, z]) => new THREE.Matrix4().makeTranslation(-x, -y, -z))
+      bones.map(() => new THREE.Matrix4())
     ),
     new THREE.Matrix4()
   );
@@ -492,10 +700,8 @@ export function puppet(THREE, look, material, cloth = null) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.BufferAttribute(p.tri, 3));
         g.setAttribute('color', new THREE.BufferAttribute(p.shade, 3));
-        const m = new THREE.Mesh(g, cloth),
-          [x, y, z] = look.d.at[p.joint];
+        const m = new THREE.Mesh(g, cloth);
         m.frustumCulled = false;
-        m.position.set(-x, -y, -z);
         bones[p.joint].add(m);
         on.push(m);
       }
@@ -503,9 +709,10 @@ export function puppet(THREE, look, material, cloth = null) {
       if (flat) object.geometry = look.tucked;
     },
     pose(js) {
-      posture(look.d, js).forEach(([x, y, z, a, b], i) => {
-        bones[i].position.set(x, y, z);
-        bones[i].rotation.set(a, 0, b);
+      matrices(look.d, js, M);
+      bones.forEach((b, i) => {
+        b.matrix.fromArray(M, i * 16);
+        b.matrixWorldNeedsUpdate = true;
       });
     },
     dispose() {
@@ -517,7 +724,7 @@ export function puppet(THREE, look, material, cloth = null) {
   };
 }
 /** Matrices for the shader in overlay.js, column-major, one after the other. */
-export function matrices(d, js, out = new Float32Array(16 * JOINTS.length)) {
+export function matrices(d, js, out = new Float32Array(16 * BONES)) {
   posture(d, js).forEach(([x, y, z, a, b], i) => {
     const c = Math.cos(a),
       s = Math.sin(a),
@@ -526,6 +733,33 @@ export function matrices(d, js, out = new Float32Array(16 * JOINTS.length)) {
       r = turned(a, b, d.at[i]);
     out.set([e, c * f, s * f, 0, -f, c * e, s * e, 0, 0, -s, c, 0, x - r[0], y - r[1], z - r[2], 1], i * 16);
   });
+  for (const [side, j, f] of [
+    ['left', 3, 7],
+    ['right', 6, 9]
+  ]) {
+    const arm = js[j][6] && armOf(d, side),
+      c = arm && crook(arm, js[j][6]),
+      A = out.subarray(j * 16, j * 16 + 16),
+      o = d.at[j],
+      a3 = [A[0], A[1], A[2], A[4], A[5], A[6], A[8], A[9], A[10]];
+    for (const k of [0, 1]) {
+      if (!c) {
+        out.set(A, (f + k) * 16);
+        continue;
+      }
+      const [R, s] = c[k],
+        m = mul3(a3, R),
+        q = on3(R, o),
+        t = on3(
+          a3,
+          o.map((v, i) => v + s[i] - q[i])
+        );
+      out.set(
+        [m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, t[0] + A[12], t[1] + A[13], t[2] + A[14], 1],
+        (f + k) * 16
+      );
+    }
+  }
   return out;
 }
 export const standing = () => joints();
@@ -553,6 +787,7 @@ export class Rack {
       if (used.has(id)) x.at = now;
       else if (now - x.at > 30000 && x.state !== 'wait') {
         x.bitmap?.close();
+        x.soul?.bitmap.close();
         x.gone = true;
         this.all.delete(id);
       }
@@ -571,6 +806,7 @@ export class Rack {
         if (!r?.bytes) throw new Error(r?.error ?? 'missing');
         const d = readAvatar(r.bytes);
         x.d = d;
+        x.alive = !!r.alive;
         x.bitmap = await createImageBitmap(new Blob([d.picture], { type: d.type }), {
           premultiplyAlpha: 'none',
           colorSpaceConversion: 'none'
@@ -588,9 +824,29 @@ export class Rack {
       });
     return null;
   }
+  /** The living version of an avatar that has one, see life.js: { life, bitmap, moves, who }, or null while it loads and if it does not come. */
+  life(q, x) {
+    if (!x.alive) return null;
+    if (x.soul !== undefined) return x.soul;
+    x.soul = null;
+    this.link
+      .ask('life', { id: q.body.id })
+      .then(async (r) => {
+        if (!r?.life || !r.moves || !r.who) throw new Error(r?.error ?? 'missing');
+        const kit = await import('./life.js'),
+          { readLife, picturesOf } = kit,
+          life = readLife(r.life),
+          { map } = await picturesOf(life);
+        if (x.gone) return map.close();
+        x.soul = { life, bitmap: map, moves: r.moves, who: r.who, kit };
+      })
+      .catch((e) => console.warn('[web3d] life:', e.message));
+    return null;
+  }
   dispose() {
     for (const x of this.all.values()) {
       x.bitmap?.close();
+      x.soul?.bitmap.close();
       x.gone = true;
     }
     this.all.clear();
